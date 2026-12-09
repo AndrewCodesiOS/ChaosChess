@@ -9,6 +9,7 @@ export interface LinkDuelPayload {
   vis: CardVisibility;
   deck: TrapCardId[];
   count: number;
+  drops?: boolean;
   hostColor: Color;
 }
 

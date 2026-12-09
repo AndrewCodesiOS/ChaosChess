@@ -42,7 +42,7 @@ export const EvalBar: React.FC<EvalBarProps> = ({ evaluation, orientation }) => 
 
   return (
     <div
-      className="relative w-5 sm:w-6 h-full rounded-l-xl overflow-hidden bg-[#1E242E] select-none shrink-0 border-r border-slate-900/15 dark:border-white/10"
+      className="relative w-5 sm:w-6 wide:w-7 self-stretch rounded-l-xl overflow-hidden bg-[#1E242E] select-none shrink-0 border-r border-slate-900/15 dark:border-white/10"
       aria-label={`Position evaluation ${whiteAhead ? 'White' : 'Black'} ${label}`}
       title={`Evaluation: ${whiteAhead ? '+' : '-'}${label}`}
     >

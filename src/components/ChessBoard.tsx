@@ -1,18 +1,23 @@
-import React, { useState } from 'react';
-import type { Chess, Color, Move, PieceSymbol, Square } from 'chess.js';
-import { Lock, Shield } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import type { Chess, Color, PieceSymbol, Square } from 'chess.js';
+import { Crown, EyeOff, Heart, Lock, Skull } from 'lucide-react';
 import type {
   BoardTheme,
   BoardTrap,
   CardVisibility,
+  ChaosLegalMove,
+  ChosenOneBuff,
+  LineBarrier,
   PieceStyleId,
+  PoisonCurse,
+  ShadowCloak,
   StasisLock,
   TriggeredTileEvent,
   WardShield,
 } from '../types/chess';
-import { TILE_EFFECTS } from '../engine/traps';
+import { getChaosLegalMoves, isSquareBlockedByBarrier, TILE_EFFECTS } from '../engine/traps';
 import { ChessPiece } from './ChessPiece';
-import { GameMasterDealerOverlay } from './GameMasterHand';
+import { GameMasterDealerOverlay, GameMasterReactionOverlay } from './GameMasterHand';
 import { TileArtwork } from './TileArtwork';
 import { TileEffectAnimation } from './TileEffectAnimation';
 
@@ -23,6 +28,14 @@ interface PendingPromotion {
   from: Square;
   to: Square;
   color: Color;
+}
+
+interface DragGhost {
+  fromSq: Square;
+  piece: PieceSymbol;
+  color: Color;
+  xPct: number;
+  yPct: number;
 }
 
 interface ChessBoardProps {
@@ -39,12 +52,16 @@ interface ChessBoardProps {
   cardVisibility: CardVisibility;
   stasisLock: StasisLock | null;
   wards: WardShield[];
+  lineBarrier?: LineBarrier | null;
+  shadowCloak?: ShadowCloak | null;
+  chosenOne?: ChosenOneBuff | null;
+  poisonedPieces?: PoisonCurse[];
   activeAnimation?: TriggeredTileEvent | null;
+  gmReactionId?: string | null;
   dealingOverlay?: {
     tiles: BoardTrap[];
     activeIndex: number;
     isStamping: boolean;
-    onSkip: () => void;
   } | null;
   onAttemptMove: (from: Square, to: Square, promotion?: PieceSymbol) => boolean;
   onStatusHint?: (msg: string) => void;
@@ -75,13 +92,30 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   cardVisibility,
   stasisLock,
   wards,
+  lineBarrier = null,
+  shadowCloak = null,
+  chosenOne = null,
+  poisonedPieces = [],
   activeAnimation = null,
+  gmReactionId = null,
   dealingOverlay = null,
   onAttemptMove,
   onStatusHint,
 }) => {
+  const boardRef = useRef<HTMLDivElement | null>(null);
+  const pointerStateRef = useRef<{
+    pointerId: number;
+    fromSq: Square;
+    piece: PieceSymbol;
+    color: Color;
+    startX: number;
+    startY: number;
+    wasAlreadySelected: boolean;
+    moved: boolean;
+  } | null>(null);
+
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
-  const [dragFrom, setDragFrom] = useState<Square | null>(null);
+  const [dragGhost, setDragGhost] = useState<DragGhost | null>(null);
   const [pendingPromotion, setPendingPromotion] = useState<PendingPromotion | null>(null);
 
   const displayFiles = orientation === 'w' ? FILES : [...FILES].reverse();
@@ -104,10 +138,19 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     wardSet.set(w.square, w.color);
   }
 
-  const legalTargets = new Map<Square, Move[]>();
+  const poisonMap = new Map<Square, PoisonCurse>();
+  for (const p of poisonedPieces) {
+    poisonMap.set(p.square, p);
+  }
+
+  const allLegalMoves = interactive
+    ? getChaosLegalMoves(chess, { stasisLock, lineBarrier, shadowCloak, chosenOne })
+    : [];
+
+  const legalTargets = new Map<Square, ChaosLegalMove[]>();
   if (selectedSquare && interactive) {
-    const moves = chess.moves({ square: selectedSquare, verbose: true });
-    for (const m of moves) {
+    for (const m of allLegalMoves) {
+      if (m.from !== selectedSquare) continue;
       const arr = legalTargets.get(m.to) ?? [];
       arr.push(m);
       legalTargets.set(m.to, arr);
@@ -116,17 +159,35 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
 
   const isPieceLocked = (sq: Square): boolean => {
     if (!stasisLock || stasisLock.square !== sq || stasisLock.color !== turn) return false;
-    const allMoves = chess.moves({ verbose: true });
-    const otherMoves = allMoves.filter((m) => m.from !== sq);
-    return otherMoves.length > 0;
+    return !allLegalMoves.some((m) => m.from === sq);
+  };
+
+  const squareFromClientPoint = (clientX: number, clientY: number): Square | null => {
+    const el = boardRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const relX = clientX - rect.left;
+    const relY = clientY - rect.top;
+    if (relX < 0 || relY < 0 || relX >= rect.width || relY >= rect.height) return null;
+    const col = Math.min(7, Math.max(0, Math.floor((relX / rect.width) * 8)));
+    const row = Math.min(7, Math.max(0, Math.floor((relY / rect.height) * 8)));
+    return `${displayFiles[col]}${displayRanks[row]}` as Square;
   };
 
   const executeOrPromptPromotion = (from: Square, to: Square) => {
-    const candidateMoves = chess
-      .moves({ square: from, verbose: true })
-      .filter((m) => m.to === to);
+    const candidateMoves = allLegalMoves.filter((m) => m.from === from && m.to === to);
 
-    if (candidateMoves.length === 0) return false;
+    if (candidateMoves.length === 0) {
+      if (lineBarrier && isSquareBlockedByBarrier(to, lineBarrier, turn)) {
+        onStatusHint?.(
+          `Blocked by Line Barrier across ${lineBarrier.axis === 'file' ? `file ${lineBarrier.target.toUpperCase()}` : `rank ${lineBarrier.target}`} this turn.`
+        );
+      } else if (shadowCloak && shadowCloak.square === to && shadowCloak.color !== turn) {
+        onStatusHint?.('That piece is hidden by Shadow Cloak and cannot be captured this turn.');
+      }
+      return false;
+    }
 
     const needsPromotion = candidateMoves.some((m) => Boolean(m.promotion));
     if (needsPromotion) {
@@ -141,23 +202,45 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     return ok;
   };
 
-  const handleSquareClick = (sq: Square) => {
+  /**
+   * Unified Pointer Events for crisp instant tap-to-move (including 1-square moves!)
+   * AND smooth touch/mouse drag-to-move without HTML5 drag hijacking quick taps.
+   */
+  const handleBoardPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
     if (isReviewingHistory) {
       onStatusHint?.('Viewing past move — click Latest or press the right arrow to resume playing.');
       return;
     }
     if (!interactive || pendingPromotion) return;
 
+    const sq = squareFromClientPoint(e.clientX, e.clientY);
+    if (!sq) return;
+
+    // 1. If a piece is already selected and user taps ANY legal target (including 1 square away),
+    // execute immediately on pointerDown so even tiny finger movements never swallow the tap!
     if (selectedSquare && legalTargets.has(sq)) {
+      e.preventDefault();
       executeOrPromptPromotion(selectedSquare, sq);
       return;
     }
 
-    if (selectedSquare === sq) {
-      setSelectedSquare(null);
-      return;
+    // 2. Helpful feedback when tapping a blocked barrier square or cloaked enemy while holding a piece
+    if (selectedSquare && sq !== selectedSquare) {
+      if (lineBarrier && isSquareBlockedByBarrier(sq, lineBarrier, turn)) {
+        onStatusHint?.(
+          `Line Barrier blocks landings on ${lineBarrier.axis === 'file' ? `file ${lineBarrier.target.toUpperCase()}` : `rank ${lineBarrier.target}`} this turn.`
+        );
+        return;
+      }
+      if (shadowCloak && shadowCloak.square === sq && shadowCloak.color !== turn) {
+        onStatusHint?.('Shadow Cloak prevents capturing that piece this turn.');
+        return;
+      }
     }
 
+    // 3. Tapping own piece selects it immediately and arms drag-threshold tracking
     const piece = chess.get(sq);
     if (piece && piece.color === turn) {
       if (isPieceLocked(sq)) {
@@ -165,39 +248,104 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         setSelectedSquare(null);
         return;
       }
+
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore pointer capture fallback
+      }
+
+      pointerStateRef.current = {
+        pointerId: e.pointerId,
+        fromSq: sq,
+        piece: piece.type,
+        color: piece.color,
+        startX: e.clientX,
+        startY: e.clientY,
+        wasAlreadySelected: selectedSquare === sq,
+        moved: false,
+      };
       setSelectedSquare(sq);
     } else {
       setSelectedSquare(null);
     }
   };
 
-  const handleDragStart = (e: React.DragEvent, sq: Square) => {
-    if (!interactive || isReviewingHistory) {
-      e.preventDefault();
+  const handleBoardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const st = pointerStateRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+
+    const dist = Math.hypot(e.clientX - st.startX, e.clientY - st.startY);
+    if (!st.moved && dist >= 7) {
+      st.moved = true;
+    }
+
+    if (st.moved && boardRef.current) {
+      const rect = boardRef.current.getBoundingClientRect();
+      const xPct = Math.min(100, Math.max(0, ((e.clientX - rect.left) / rect.width) * 100));
+      const yPct = Math.min(100, Math.max(0, ((e.clientY - rect.top) / rect.height) * 100));
+      setDragGhost({
+        fromSq: st.fromSq,
+        piece: st.piece,
+        color: st.color,
+        xPct,
+        yPct,
+      });
+    }
+  };
+
+  const handleBoardPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const st = pointerStateRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    pointerStateRef.current = null;
+    setDragGhost(null);
+
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+
+    if (st.moved) {
+      const dropSq = squareFromClientPoint(e.clientX, e.clientY);
+      if (dropSq && dropSq !== st.fromSq) {
+        executeOrPromptPromotion(st.fromSq, dropSq);
+      }
+    } else if (st.wasAlreadySelected) {
+      // Tapping an already-selected piece cleanly deselects it
+      setSelectedSquare(null);
+    }
+  };
+
+  const handleBoardPointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    const st = pointerStateRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    pointerStateRef.current = null;
+    setDragGhost(null);
+  };
+
+  // Keyboard accessibility for individual squares
+  const handleSquareKeyDown = (e: React.KeyboardEvent, sq: Square) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    if (isReviewingHistory || !interactive || pendingPromotion) return;
+    if (selectedSquare && legalTargets.has(sq)) {
+      executeOrPromptPromotion(selectedSquare, sq);
+      return;
+    }
+    if (selectedSquare === sq) {
+      setSelectedSquare(null);
       return;
     }
     const piece = chess.get(sq);
-    if (!piece || piece.color !== turn) {
-      e.preventDefault();
-      return;
+    if (piece && piece.color === turn && !isPieceLocked(sq)) {
+      setSelectedSquare(sq);
+    } else {
+      setSelectedSquare(null);
     }
-    if (isPieceLocked(sq)) {
-      e.preventDefault();
-      onStatusHint?.('That piece is frozen by Stasis Snare for this turn.');
-      return;
-    }
-    setDragFrom(sq);
-    setSelectedSquare(sq);
-    e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', sq);
-  };
-
-  const handleDrop = (e: React.DragEvent, targetSq: Square) => {
-    e.preventDefault();
-    const fromSq = (dragFrom || e.dataTransfer.getData('text/plain')) as Square;
-    setDragFrom(null);
-    if (!fromSq || fromSq === targetSq || !interactive || isReviewingHistory) return;
-    executeOrPromptPromotion(fromSq, targetSq);
   };
 
   const handlePromotionPick = (promo: PieceSymbol) => {
@@ -215,7 +363,6 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     const dy = end.y - start.y;
     const len = Math.hypot(dx, dy);
     if (len < 1) return null;
-    // Trim slightly at start and end so piece silhouettes stay legible
     const startTrim = 2.6;
     const endTrim = 3.2;
     const ux = dx / len;
@@ -228,9 +375,37 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     };
   })();
 
+  // Compute Line Barrier full-column or full-row overlay position
+  const barrierOverlayStyle = (() => {
+    if (!lineBarrier) return null;
+    if (lineBarrier.axis === 'file') {
+      const idx = displayFiles.indexOf(lineBarrier.target as (typeof FILES)[number]);
+      if (idx < 0) return null;
+      return {
+        left: `${idx * 12.5}%`,
+        top: '0%',
+        width: '12.5%',
+        height: '100%',
+      };
+    }
+    const idx = displayRanks.indexOf(Number(lineBarrier.target) as (typeof RANKS)[number]);
+    if (idx < 0) return null;
+    return {
+      left: '0%',
+      top: `${idx * 12.5}%`,
+      width: '100%',
+      height: '12.5%',
+    };
+  })();
+
   return (
     <div
-      className={`relative w-full aspect-square select-none overflow-hidden transition-all ${
+      ref={boardRef}
+      onPointerDown={handleBoardPointerDown}
+      onPointerMove={handleBoardPointerMove}
+      onPointerUp={handleBoardPointerUp}
+      onPointerCancel={handleBoardPointerCancel}
+      className={`relative w-full aspect-square select-none touch-none overflow-hidden transition-all ${
         isReviewingHistory
           ? 'ring-2 ring-inset ring-amber-500/80 dark:ring-amber-400/75'
           : ''
@@ -246,12 +421,22 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             const isSelected = selectedSquare === sq;
             const isLastFrom = lastMove?.from === sq;
             const isLastTo = lastMove?.to === sq;
-            const isLegalTarget = legalTargets.has(sq);
+            const targetMoves = legalTargets.get(sq);
+            const isLegalTarget = Boolean(targetMoves && targetMoves.length > 0);
+            const isChosenTarget = Boolean(
+              targetMoves && targetMoves.every((m) => m.isChosenOneMove)
+            );
             const isKingInCheck = inCheck && piece?.type === 'k' && piece.color === turn;
             const trap = trapMap.get(sq);
             const wardColor = wardSet.get(sq);
+            const poisonHere = poisonMap.get(sq);
             const lockedHere =
               stasisLock?.square === sq && piece?.color === stasisLock.color;
+            const cloakedHere =
+              shadowCloak?.square === sq && piece?.color === shadowCloak.color;
+            const chosenHere =
+              chosenOne?.square === sq && piece?.color === chosenOne.color;
+            const isBeingDragged = dragGhost?.fromSq === sq;
 
             let bg = isLight ? theme.lightSquare : theme.darkSquare;
             if (isLastFrom || isLastTo) {
@@ -265,12 +450,8 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
               <button
                 key={sq}
                 type="button"
-                onClick={() => handleSquareClick(sq)}
-                onDragOver={(e) => {
-                  if (interactive && !isReviewingHistory) e.preventDefault();
-                }}
-                onDrop={(e) => handleDrop(e, sq)}
-                aria-label={`Square ${sq}${piece ? `, ${piece.color === 'w' ? 'White' : 'Black'} ${piece.type}` : ''}${trap ? ', Tactical square' : ''}`}
+                onKeyDown={(e) => handleSquareKeyDown(e, sq)}
+                aria-label={`Square ${sq}${piece ? `, ${piece.color === 'w' ? 'White' : 'Black'} ${piece.type}` : ''}${trap ? ', Tactical square' : ''}${poisonHere ? `, Poisoned (${poisonHere.turnsRemaining} turns left)` : ''}`}
                 className="relative flex items-center justify-center w-full h-full p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-teal-500 transition-colors duration-150 cursor-pointer"
                 style={{ backgroundColor: bg }}
               >
@@ -332,7 +513,13 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
 
                 {/* Legal move indicator */}
                 {isLegalTarget && !piece && (
-                  <span className="relative z-10 w-[26%] h-[26%] rounded-full bg-slate-900/25 dark:bg-slate-950/35 pointer-events-none" />
+                  <span
+                    className={`relative z-10 w-[26%] h-[26%] rounded-full pointer-events-none ${
+                      isChosenTarget
+                        ? 'bg-amber-400/85 ring-2 ring-amber-200/80'
+                        : 'bg-slate-900/25 dark:bg-slate-950/35'
+                    }`}
+                  />
                 )}
 
                 {isLegalTarget && piece && (
@@ -340,18 +527,63 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                     className={`absolute inset-[6%] rounded-full border-[4px] pointer-events-none z-10 ${
                       isTargetWardedCapture
                         ? 'border-teal-500/85 border-dashed'
-                        : 'border-slate-900/35'
+                        : isChosenTarget
+                          ? 'border-amber-400/85'
+                          : 'border-slate-900/35'
                     }`}
                   />
                 )}
 
-                {/* Aegis Ward Shield ring */}
+                {/* Extra Life Shield ring */}
                 {wardColor && piece && (
                   <span
                     className="absolute inset-1 rounded-lg border-2 border-teal-400/90 pointer-events-none z-10 flex items-start justify-end p-0.5"
-                    title="Protected by Aegis Ward (absorbs next capture)"
+                    title="Extra Life (absorbs next enemy capture or Tile Hazard)"
                   >
-                    <Shield className="w-3 h-3 text-teal-600 dark:text-teal-300 fill-teal-500/25" />
+                    <Heart className="w-3 h-3 text-teal-600 dark:text-teal-300 fill-teal-500/35" />
+                  </span>
+                )}
+
+                {/* Chosen One Queen-Power Crown ring */}
+                {chosenHere && piece && (
+                  <span
+                    className="absolute inset-1 rounded-lg border-2 border-amber-400/95 bg-amber-400/12 pointer-events-none z-10 flex items-start justify-start p-0.5"
+                    title="Chosen One (moves like a Queen this turn)"
+                  >
+                    <Crown className="w-3 h-3 text-amber-600 dark:text-amber-300 fill-amber-400/35" />
+                  </span>
+                )}
+
+                {/* Shadow Cloak Untargetable ring */}
+                {cloakedHere && piece && (
+                  <span
+                    className="absolute inset-1 rounded-lg border-2 border-dashed border-indigo-400/90 bg-indigo-500/12 pointer-events-none z-10 flex items-end justify-start p-0.5"
+                    title="Shadow Cloak (cannot be captured this turn)"
+                  >
+                    <EyeOff className="w-3 h-3 text-indigo-600 dark:text-indigo-300" />
+                  </span>
+                )}
+
+                {/* Poison 3-turn countdown ring + badge */}
+                {poisonHere && piece && (
+                  <span
+                    className={`absolute inset-1 rounded-lg border-2 pointer-events-none z-10 flex items-end justify-end p-0.5 ${
+                      poisonHere.turnsRemaining <= 1
+                        ? 'border-rose-500/90 bg-rose-500/12'
+                        : 'border-lime-500/90 bg-lime-500/10'
+                    }`}
+                    title={`Poisoned — perishes in ${poisonHere.turnsRemaining} ${poisonHere.turnsRemaining === 1 ? 'turn' : 'turns'}`}
+                  >
+                    <span
+                      className={`inline-flex items-center gap-0.5 rounded px-1 py-0.2 font-mono text-[9px] font-bold leading-tight shadow-sm ${
+                        poisonHere.turnsRemaining <= 1
+                          ? 'bg-rose-600 text-white'
+                          : 'bg-lime-600 text-slate-950'
+                      }`}
+                    >
+                      <Skull className="w-2.5 h-2.5" />
+                      {poisonHere.turnsRemaining}
+                    </span>
                   </span>
                 )}
 
@@ -368,15 +600,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                 {/* Piece */}
                 {piece && (
                   <div
-                    draggable={interactive && !isReviewingHistory && piece.color === turn && !lockedHere}
-                    onDragStart={(e) => handleDragStart(e, sq)}
-                    className={`relative z-10 w-[86%] h-[86%] transition-transform duration-150 ${
-                      isSelected ? 'scale-105 -translate-y-0.5' : ''
-                    } ${
-                      interactive && !isReviewingHistory && piece.color === turn && !lockedHere
-                        ? 'cursor-grab active:cursor-grabbing'
-                        : ''
-                    }`}
+                    className={`relative z-10 w-[92%] h-[92%] pointer-events-none transition-transform duration-150 ${
+                      isSelected && !isBeingDragged ? 'scale-105 -translate-y-0.5' : ''
+                    } ${isBeingDragged ? 'opacity-25 scale-90' : cloakedHere ? 'opacity-75' : ''}`}
                   >
                     <ChessPiece type={piece.type} color={piece.color} styleId={pieceStyle} />
                   </div>
@@ -412,6 +638,32 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         )}
       </div>
 
+      {/* Smooth Floating Piece Ghost while Dragging */}
+      {dragGhost && (
+        <div
+          className="absolute pointer-events-none z-30 w-[14.5%] h-[14.5%] -translate-x-1/2 -translate-y-1/2 drop-shadow-xl"
+          style={{
+            left: `${dragGhost.xPct}%`,
+            top: `${dragGhost.yPct}%`,
+          }}
+        >
+          <ChessPiece type={dragGhost.piece} color={dragGhost.color} styleId={pieceStyle} />
+        </div>
+      )}
+
+      {/* Persistent Line Barrier Energy Wall Overlay */}
+      {lineBarrier && barrierOverlayStyle && (
+        <div
+          className="absolute pointer-events-none z-15 border-2 border-teal-400/85 bg-teal-500/16"
+          style={{
+            ...barrierOverlayStyle,
+            backgroundImage:
+              'repeating-linear-gradient(-45deg, rgba(45,212,191,0.18) 0px, rgba(45,212,191,0.18) 6px, transparent 6px, transparent 12px)',
+          }}
+          aria-hidden="true"
+        />
+      )}
+
       {/* Subtle Last-Move Directional Arrow Overlay */}
       {arrowGeo && (
         <svg
@@ -444,14 +696,18 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         </svg>
       )}
 
-      {/* Game Master Floating-Hand Tile-Placement Intro Overlay */}
+      {/* Brief Game Master Hand Reaction on Dramatic Hazards */}
+      {gmReactionId && !dealingOverlay && (
+        <GameMasterReactionOverlay eventId={gmReactionId} />
+      )}
+
+      {/* Game Master Floating-Hand Tile-Placement Intro / Mid-Match Drop Overlay */}
       {dealingOverlay && dealingOverlay.tiles.length > 0 && (
         <GameMasterDealerOverlay
           tiles={dealingOverlay.tiles}
           orientation={orientation}
           activeIndex={dealingOverlay.activeIndex}
           isStamping={dealingOverlay.isStamping}
-          onSkip={dealingOverlay.onSkip}
         />
       )}
 

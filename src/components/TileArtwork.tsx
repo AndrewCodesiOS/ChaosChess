@@ -171,15 +171,97 @@ export const TileArtwork: React.FC<TileArtworkProps> = ({ id, className = 'w-12 
             stroke="#2DD4BF"
             strokeWidth="2"
           />
-          {/* Sculpted inner shield */}
+          {/* Sculpted inner Extra Life shield */}
           <polygon
-            points="32,14 46,22 46,38 32,49 18,38 18,22"
+            points="32,13 46,21 46,38 32,49 18,38 18,21"
             fill={`url(#${uid}-stone)`}
             stroke="#0F172A"
             strokeWidth="2.1"
           />
-          <path d="M32 14V49" stroke="#0F766E" strokeWidth="2" />
-          <path d="M18 28H46" stroke="#0F766E" strokeWidth="1.6" strokeOpacity="0.65" />
+          {/* Crisp heart emblem inside shield */}
+          <path
+            d="M32 39.5C32 39.5 23.5 33.8 23.5 28.2C23.5 25.3 25.7 23.2 28.3 23.2C30.1 23.2 31.4 24.2 32 25.5C32.6 24.2 33.9 23.2 35.7 23.2C38.3 23.2 40.5 25.3 40.5 28.2C40.5 33.8 32 39.5 32 39.5Z"
+            fill="#14B8A6"
+            stroke="#0F172A"
+            strokeWidth="1.6"
+          />
+        </g>
+      )}
+
+      {id === 'line_barrier' && (
+        <g strokeLinejoin="round" strokeLinecap="round">
+          {/* Crosshair energy beams */}
+          <rect x="27" y="8" width="10" height="48" rx="3" fill="#0D9488" fillOpacity="0.22" stroke="#2DD4BF" strokeWidth="1.8" />
+          <rect x="8" y="27" width="48" height="10" rx="3" fill="#0D9488" fillOpacity="0.22" stroke="#2DD4BF" strokeWidth="1.8" />
+          {/* Core barrier pylon */}
+          <rect x="22" y="22" width="20" height="20" rx="4" fill={`url(#${uid}-stone)`} stroke="#0F172A" strokeWidth="2.1" />
+          <path d="M32 13V51M13 32H51" stroke="#0F766E" strokeWidth="2" strokeDasharray="3 3" />
+          <circle cx="32" cy="32" r="4" fill="#14B8A6" stroke="#0F172A" strokeWidth="1.5" />
+        </g>
+      )}
+
+      {id === 'chosen_one' && (
+        <g strokeLinejoin="round" strokeLinecap="round">
+          {/* Sovereign golden halo */}
+          <circle cx="32" cy="32" r="22" fill="#EAB308" fillOpacity="0.15" stroke="#FACC15" strokeWidth="2" />
+          {/* Radiant crown rays */}
+          <path d="M32 9V14M16 16L19.5 19.5M48 16L44.5 19.5" stroke="#FACC15" strokeWidth="2.2" />
+          {/* Sculpted Queen Crown */}
+          <path
+            d="M16 44L13 24L23 31L32 17L41 31L51 24L48 44H16Z"
+            fill={`url(#${uid}-stone)`}
+            stroke="#0F172A"
+            strokeWidth="2.1"
+          />
+          <rect x="16" y="44" width="32" height="6" rx="2" fill="#EAB308" stroke="#0F172A" strokeWidth="1.9" />
+          <circle cx="32" cy="15.5" r="2.6" fill="#FACC15" stroke="#0F172A" strokeWidth="1.4" />
+        </g>
+      )}
+
+      {id === 'shadow_cloak' && (
+        <g strokeLinejoin="round" strokeLinecap="round">
+          {/* Stealth mist ring */}
+          <circle cx="32" cy="32" r="22" fill="#4F46E5" fillOpacity="0.16" stroke="#818CF8" strokeWidth="2" strokeDasharray="6 4" />
+          {/* Cloaked hood silhouette */}
+          <path
+            d="M32 13C22 16 17 26 15 47C21 43 26 42 32 42C38 42 43 43 49 47C47 26 42 16 32 13Z"
+            fill={`url(#${uid}-dark)`}
+            stroke="#818CF8"
+            strokeWidth="2.1"
+          />
+          {/* Subtle veiled crescent */}
+          <path
+            d="M27 29C29.5 26.5 34.5 26.5 37 29"
+            stroke="#C7D2FE"
+            strokeWidth="2.2"
+          />
+          <circle cx="28" cy="33" r="1.8" fill="#A5B4FC" />
+          <circle cx="36" cy="33" r="1.8" fill="#A5B4FC" />
+        </g>
+      )}
+
+      {id === 'poison_curse' && (
+        <g strokeLinejoin="round" strokeLinecap="round">
+          {/* Toxic outer ring */}
+          <circle cx="32" cy="32" r="22" fill="#65A30D" fillOpacity="0.16" stroke="#84CC16" strokeWidth="2" />
+          {/* Sculpted venom flask */}
+          <path
+            d="M27 14H37V22L47 40C48.8 43.2 46.5 47 42.8 47H21.2C17.5 47 15.2 43.2 17 40L27 22V14Z"
+            fill={`url(#${uid}-stone)`}
+            stroke="#0F172A"
+            strokeWidth="2.1"
+          />
+          {/* Glowing lime poison level */}
+          <path
+            d="M20.5 36.5C25 34.5 39 38.5 43.5 36.5L46 41C47.2 43.2 45.6 46 43 46H21C18.4 46 16.8 43.2 18 41L20.5 36.5Z"
+            fill="#84CC16"
+            stroke="#0F172A"
+            strokeWidth="1.5"
+          />
+          {/* Flask neck stopper + rising bubbles */}
+          <rect x="25" y="11" width="14" height="4" rx="1.5" fill={`url(#${uid}-dark)`} stroke="#0F172A" strokeWidth="1.5" />
+          <circle cx="29" cy="31" r="2" fill="#A3E635" />
+          <circle cx="35.5" cy="27.5" r="1.6" fill="#BEF264" />
         </g>
       )}
 

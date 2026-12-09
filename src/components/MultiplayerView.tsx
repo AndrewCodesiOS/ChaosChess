@@ -1,20 +1,25 @@
 import React, { useState } from 'react';
 import type { Color } from 'chess.js';
 import { Check, Copy, Link2, Radio, Users } from 'lucide-react';
+import { TIME_CONTROLS, type TimeControlId } from '../types/chess';
 import type { P2PConnectionStatus } from '../utils/webrtcP2P';
 
 interface MultiplayerViewProps {
   cardsEnabled: boolean;
+  timeControl: TimeControlId;
   p2pStatus: P2PConnectionStatus;
-  onStartLocalMatch: (autoFlip: boolean, withCards: boolean) => void;
+  onStartLocalMatch: (autoFlip: boolean, withCards: boolean, timeControl: TimeControlId) => void;
   onStartLinkDuel: (hostColor: Color, withCards: boolean) => void;
-  onCreateP2PHost: (hostColor: Color, withCards: boolean) => Promise<string>;
+  onCreateP2PHost: (hostColor: Color, withCards: boolean, timeControl: TimeControlId) => Promise<string>;
   onAcceptP2PAnswer: (answerCode: string) => Promise<void>;
   onJoinP2POffer: (offerCode: string) => Promise<string>;
 }
 
+const CLOCK_IDS: TimeControlId[] = ['untimed', '3+2', '5+0', '10+0'];
+
 export const MultiplayerView: React.FC<MultiplayerViewProps> = ({
   cardsEnabled,
+  timeControl,
   p2pStatus,
   onStartLocalMatch,
   onStartLinkDuel,
@@ -25,6 +30,7 @@ export const MultiplayerView: React.FC<MultiplayerViewProps> = ({
   const [withCards, setWithCards] = useState(cardsEnabled);
   const [hostColor, setHostColor] = useState<Color>('w');
   const [autoFlip, setAutoFlip] = useState(true);
+  const [clockId, setClockId] = useState<TimeControlId>(timeControl);
 
   // Serverless WebRTC handshake state
   const [p2pTab, setP2pTab] = useState<'host' | 'join'>('host');
@@ -50,7 +56,7 @@ export const MultiplayerView: React.FC<MultiplayerViewProps> = ({
     setBusy(true);
     setP2pError(null);
     try {
-      const code = await onCreateP2PHost(hostColor, withCards);
+      const code = await onCreateP2PHost(hostColor, withCards, clockId);
       setOfferCode(code);
     } catch (err) {
       setP2pError(err instanceof Error ? err.message : 'Could not create invite code.');
@@ -99,7 +105,7 @@ export const MultiplayerView: React.FC<MultiplayerViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <div className="flex items-center p-1 rounded-lg bg-slate-200/70 dark:bg-slate-800/80">
             <button
               type="button"
@@ -123,6 +129,24 @@ export const MultiplayerView: React.FC<MultiplayerViewProps> = ({
             >
               Host Black
             </button>
+          </div>
+
+          <div className="flex items-center p-1 rounded-lg bg-slate-200/70 dark:bg-slate-800/80">
+            {CLOCK_IDS.map((cid) => (
+              <button
+                key={cid}
+                type="button"
+                onClick={() => setClockId(cid)}
+                className={`px-2.5 py-1.5 font-mono text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  clockId === cid
+                    ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+                title={TIME_CONTROLS[cid].label}
+              >
+                {cid === 'untimed' ? 'Untimed' : cid}
+              </button>
+            ))}
           </div>
 
           <button
@@ -153,8 +177,8 @@ export const MultiplayerView: React.FC<MultiplayerViewProps> = ({
             </p>
             <p className="mt-4 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
               Make your move and tap Share Move Link. The full move history and mystery tile seed
-              travel inside the URL hash. When your friend taps the link, Omen replays every move
-              to verify legality before unlocking their turn.
+              travel inside the URL hash. When your friend taps the link, Chaos Chess replays every
+              move to verify legality before unlocking their turn.
             </p>
           </div>
 
@@ -195,7 +219,7 @@ export const MultiplayerView: React.FC<MultiplayerViewProps> = ({
 
           <button
             type="button"
-            onClick={() => onStartLocalMatch(autoFlip, withCards)}
+            onClick={() => onStartLocalMatch(autoFlip, withCards, clockId)}
             className="mt-6 w-full rounded-lg bg-[#111418] dark:bg-slate-100 px-4 py-2.5 text-sm font-medium text-white dark:text-[#111418] hover:opacity-90 transition-opacity cursor-pointer"
           >
             Start Pass &amp; Play

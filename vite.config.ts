@@ -16,10 +16,10 @@ export default defineConfig(() => {
         includeAssets: ['apple-touch-icon.png', 'icon.svg'],
         manifest: {
           id: './',
-          name: 'Omen — Minimalist Chess',
-          short_name: 'Omen',
+          name: 'Chaos Chess',
+          short_name: 'Chaos Chess',
           description:
-            'Minimalist chess PWA with ELO-calibrated bots, serverless two-player duels, and mystery Tile Effects.',
+            'Tactical chess PWA with ELO-calibrated bots, serverless two-player duels, and 12 mystery Tile Effects.',
           theme_color: '#111418',
           background_color: '#111418',
           display: 'standalone',

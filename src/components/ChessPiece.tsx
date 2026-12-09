@@ -64,7 +64,7 @@ export const ChessPiece: React.FC<ChessPieceProps> = ({
   if (styleId === 'architectural') {
     return (
       <svg
-        viewBox="0 0 64 64"
+        viewBox="6 5 52 52"
         fill="none"
         className={className}
         aria-hidden="true"
@@ -156,7 +156,7 @@ export const ChessPiece: React.FC<ChessPieceProps> = ({
   // Classic Staunton silhouette variant
   return (
     <svg
-      viewBox="0 0 64 64"
+      viewBox="6 5 52 52"
       fill="none"
       className={className}
       aria-hidden="true"

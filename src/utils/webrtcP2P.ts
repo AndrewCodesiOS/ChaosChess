@@ -10,6 +10,7 @@ export type P2PMessage =
       cardVisibility: CardVisibility;
       enabledCardIds: TrapCardId[];
       cardCount: number;
+      midMatchDrops?: boolean;
     }
   | {
       type: 'move';

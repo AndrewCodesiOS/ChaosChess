@@ -8,11 +8,31 @@ export type BoardThemeId = 'nordic' | 'sage' | 'obsidian';
 
 export type PieceStyleId = 'architectural' | 'staunton';
 
+export type TimeControlId = 'untimed' | '3+2' | '5+0' | '10+0';
+
+export interface TimeControlDef {
+  id: TimeControlId;
+  label: string;
+  initialMs: number;
+  incrementMs: number;
+}
+
+export const TIME_CONTROLS: Record<TimeControlId, TimeControlDef> = {
+  untimed: { id: 'untimed', label: 'Untimed', initialMs: 0, incrementMs: 0 },
+  '3+2': { id: '3+2', label: '3+2 Blitz', initialMs: 3 * 60 * 1000, incrementMs: 2000 },
+  '5+0': { id: '5+0', label: '5+0 Blitz', initialMs: 5 * 60 * 1000, incrementMs: 0 },
+  '10+0': { id: '10+0', label: '10+0 Rapid', initialMs: 10 * 60 * 1000, incrementMs: 0 },
+};
+
 export type TileEffectId =
   | 'false_floor'
   | 'stasis_snare'
   | 'phantom_warp'
   | 'shatter_hex'
+  | 'poison_curse'
+  | 'line_barrier'
+  | 'chosen_one'
+  | 'shadow_cloak'
   | 'tempo_surge'
   | 'aegis_ward'
   | 'pawn_ascension'
@@ -58,6 +78,40 @@ export interface WardShield {
   color: Color;
 }
 
+export interface LineBarrier {
+  axis: 'file' | 'rank';
+  target: string; // 'a'..'h' for file, '1'..'8' for rank
+  blockedColor: Color;
+  expiresAfterPly: number;
+}
+
+export interface ShadowCloak {
+  square: Square;
+  color: Color;
+  expiresAfterPly: number;
+}
+
+export interface ChosenOneBuff {
+  square: Square;
+  color: Color;
+  expiresAfterPly: number;
+}
+
+export interface PoisonCurse {
+  square: Square;
+  color: Color;
+  turnsRemaining: number;
+}
+
+export interface ChaosLegalMove {
+  from: Square;
+  to: Square;
+  piece: PieceSymbol;
+  captured?: PieceSymbol;
+  promotion?: PieceSymbol;
+  isChosenOneMove?: boolean;
+}
+
 export interface TriggeredTileEvent {
   id: string;
   cardId: TileEffectId;
@@ -67,6 +121,9 @@ export interface TriggeredTileEvent {
   piece: PieceSymbol;
   resultPiece?: PieceSymbol;
   wardBroken?: boolean;
+  hazardBlockedByExtraLife?: boolean;
+  barrierAxis?: 'file' | 'rank';
+  barrierTarget?: string;
   fizzled?: boolean;
   outcomeText: string;
   ply: number;
@@ -97,6 +154,8 @@ export interface MatchConfig {
   cardVisibility: TileVisibility;
   enabledCardIds: TileEffectId[];
   cardCount: number;
+  midMatchDrops: boolean;
+  timeControl: TimeControlId;
   seed: string;
 }
 

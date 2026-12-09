@@ -1,5 +1,15 @@
 import { Chess, type Move, type PieceSymbol, type Square } from 'chess.js';
-import type { BotProfile } from '../types/chess';
+import type {
+  BoardTile,
+  BotProfile,
+  ChaosLegalMove,
+  ChosenOneBuff,
+  LineBarrier,
+  ShadowCloak,
+  StasisLock,
+  WardShield,
+} from '../types/chess';
+import { executeChosenOneMove, getChaosLegalMoves, TILE_EFFECTS } from './traps';
 
 export const BOT_PROFILES: BotProfile[] = [
   {
@@ -73,7 +83,7 @@ export const BOT_PROFILES: BotProfile[] = [
     elo: 2100,
     tier: 'The Floating Hand',
     description:
-      'The sovereign white-gloved hand behind Omen’s mystery tiles. Calculates deeply with zero mercy.',
+      'The sovereign white-gloved hand behind Chaos Chess’s mystery tiles. Calculates deeply with zero mercy.',
     depth: 4,
     timeBudgetMs: 1450,
     quiescence: true,
@@ -635,66 +645,220 @@ export interface BotChoiceOptions {
   historySan: string[];
   profile: BotProfile;
   lockedSquare?: Square | null;
+  stasisLock?: StasisLock | null;
+  lineBarrier?: LineBarrier | null;
+  shadowCloak?: ShadowCloak | null;
+  chosenOne?: ChosenOneBuff | null;
+  /** Active untriggered tiles ONLY when tile visibility is 'revealed' */
+  revealedTraps?: BoardTile[];
+  wards?: WardShield[];
+}
+
+function scoreChaosMoveOrdering(move: ChaosLegalMove): number {
+  let score = 0;
+  if (move.captured) {
+    score += 10 * PIECE_ORDER_VALUE[move.captured] - PIECE_ORDER_VALUE[move.piece];
+  }
+  if (move.promotion) {
+    score += PIECE_ORDER_VALUE[move.promotion];
+  }
+  if (move.isChosenOneMove) {
+    score += 120;
+  }
+  return score;
+}
+
+/**
+ * Computes an ELO-scaled centipawn bonus/penalty for stepping onto a REVEALED tile.
+ * Hidden mystery tiles are never passed here, so bots never cheat on hidden boards.
+ */
+function revealedTileBonus(
+  move: ChaosLegalMove,
+  revealedTraps: BoardTile[] | undefined,
+  wards: WardShield[] | undefined,
+  elo: number,
+  movingColor: 'w' | 'b'
+): number {
+  if (!revealedTraps || revealedTraps.length === 0) return 0;
+  // Kings are immune to all Tile Effects
+  if (move.piece === 'k') return 0;
+
+  const tile = revealedTraps.find((t) => !t.triggered && t.square === move.to);
+  if (!tile) return 0;
+
+  const def = TILE_EFFECTS[tile.cardId];
+  if (!def) return 0;
+
+  const awareness =
+    elo >= 1800 ? 1.0 : elo >= 1500 ? 0.88 : elo >= 1200 ? 0.68 : elo >= 800 ? 0.35 : 0.1;
+  const pieceVal = PIECE_ORDER_VALUE[move.piece];
+  const hasExtraLife = Boolean(
+    wards?.some((w) => w.square === move.from && w.color === movingColor)
+  );
+
+  let raw = 0;
+  if (def.kind === 'hazard') {
+    if (hasExtraLife) {
+      // Extra Life absorbs the hazard—small penalty for spending the shield
+      raw = -55;
+    } else {
+      switch (tile.cardId) {
+        case 'false_floor':
+          raw = -Math.round(pieceVal * 1.05);
+          break;
+        case 'shatter_hex':
+          raw = move.piece === 'p' ? -30 : -Math.round(pieceVal * 0.48);
+          break;
+        case 'stasis_snare':
+          raw = -95;
+          break;
+        case 'phantom_warp':
+          raw = -80;
+          break;
+        case 'poison_curse':
+          raw = -Math.round(pieceVal * 0.72);
+          break;
+        default:
+          raw = -80;
+      }
+    }
+  } else {
+    switch (tile.cardId) {
+      case 'tempo_surge':
+        raw = 185;
+        break;
+      case 'chosen_one':
+        raw = move.piece === 'q' ? 95 : 155;
+        break;
+      case 'pawn_ascension':
+        raw =
+          move.piece === 'p'
+            ? 200
+            : move.piece === 'n' || move.piece === 'b'
+              ? 150
+              : 85;
+        break;
+      case 'aegis_ward':
+        raw = hasExtraLife ? 15 : Math.min(180, Math.round(pieceVal * 0.28) + 60);
+        break;
+      case 'line_barrier':
+        raw = 120;
+        break;
+      case 'shadow_cloak':
+        raw = Math.min(130, Math.round(pieceVal * 0.2) + 55);
+        break;
+      case 'reinforce':
+        raw = 100;
+        break;
+      default:
+        raw = 85;
+    }
+  }
+
+  return Math.round(raw * awareness);
 }
 
 /**
  * Selects a calibrated move using abort-safe iterative deepening.
- * Partial/timed-out search depths are NEVER committed, eliminating timeout hallucinations.
+ * Fully supports Chaos Chess rules (Chosen One Queen-rays, Line Barrier, Shadow Cloak, Stasis)
+ * and evaluates revealed tiles accurately without cheating on hidden mystery tiles.
  */
-export function computeBotMove(options: BotChoiceOptions): Promise<Move | null> {
+export function computeBotMove(options: BotChoiceOptions): Promise<ChaosLegalMove | null> {
   return new Promise((resolve) => {
     const startMs = performance.now();
     setTimeout(() => {
       const chess = new Chess(options.fen);
-      let legalMoves = chess.moves({ verbose: true });
+      const turn = chess.turn();
 
-      if (options.lockedSquare) {
-        const unlocked = legalMoves.filter((m) => m.from !== options.lockedSquare);
-        if (unlocked.length > 0) {
-          legalMoves = unlocked;
-        }
-      }
+      const effectiveStasis: StasisLock | null =
+        options.stasisLock ??
+        (options.lockedSquare
+          ? { square: options.lockedSquare, color: turn, expiresAfterPly: 9999 }
+          : null);
+
+      const legalMoves = getChaosLegalMoves(chess, {
+        stasisLock: effectiveStasis,
+        lineBarrier: options.lineBarrier ?? null,
+        shadowCloak: options.shadowCloak ?? null,
+        chosenOne: options.chosenOne ?? null,
+      });
 
       if (legalMoves.length === 0) {
         resolve(null);
         return;
       }
 
-      // 1. Opening book lookup
+      // 1. Opening book lookup (skip book moves that walk into a revealed Hazard at 1200+ ELO)
       if (options.historySan.length < options.profile.bookMaxPly) {
         const key = options.historySan.join(' ');
         const bookCandidates = OPENING_BOOK[key];
         if (bookCandidates && bookCandidates.length > 0) {
-          const validBookMoves = legalMoves.filter((m) => bookCandidates.includes(m.san));
+          const stdVerbose = chess.moves({ verbose: true });
+          const validBookMoves: ChaosLegalMove[] = [];
+          for (const std of stdVerbose) {
+            if (!bookCandidates.includes(std.san)) continue;
+            const matched = legalMoves.find(
+              (m) =>
+                !m.isChosenOneMove &&
+                m.from === std.from &&
+                m.to === std.to &&
+                (m.promotion || '') === (std.promotion || '')
+            );
+            if (!matched) continue;
+            const tileDelta = revealedTileBonus(
+              matched,
+              options.revealedTraps,
+              options.wards,
+              options.profile.elo,
+              turn
+            );
+            if (options.profile.elo >= 1200 && tileDelta < -60) continue;
+            validBookMoves.push(matched);
+          }
+
           if (validBookMoves.length > 0) {
             const pick = validBookMoves[Math.floor(Math.random() * validBookMoves.length)];
             const elapsed = performance.now() - startMs;
-            setTimeout(() => resolve(pick), Math.max(0, 340 - elapsed));
+            setTimeout(() => resolve(pick), Math.max(0, 480 - elapsed));
             return;
           }
         }
       }
 
-      // 2. Immediate checkmate in 1
+      // 2. Immediate checkmate in 1 (including Chosen One Queen-ray mates!)
       const mateInOne = legalMoves.find((m) => {
-        chess.move(m);
-        const isMate = chess.isCheckmate();
-        chess.undo();
-        return isMate;
+        if (m.isChosenOneMove) {
+          const clone = new Chess(options.fen);
+          const applied = executeChosenOneMove(clone, m.from, m.to, m.promotion);
+          return Boolean(applied && clone.isCheckmate());
+        }
+        try {
+          chess.move({ from: m.from, to: m.to, promotion: m.promotion });
+          const isMate = chess.isCheckmate();
+          chess.undo();
+          return isMate;
+        } catch {
+          return false;
+        }
       });
       if (mateInOne && (options.profile.elo >= 800 || Math.random() > 0.3)) {
         const elapsed = performance.now() - startMs;
-        setTimeout(() => resolve(mateInOne), Math.max(0, 340 - elapsed));
+        setTimeout(() => resolve(mateInOne), Math.max(0, 480 - elapsed));
         return;
       }
 
       // 3. Abort-safe Iterative Deepening
       const deadline = performance.now() + options.profile.timeBudgetMs;
-      let ordered = orderMoves([...legalMoves]);
+      let ordered = [...legalMoves].sort(
+        (a, b) => scoreChaosMoveOrdering(b) - scoreChaosMoveOrdering(a)
+      );
       let latestScores = new Map<string, number>();
 
       const maxDepth = Math.max(1, options.profile.depth);
       const guaranteedDepth = Math.min(2, maxDepth);
+
+      const moveKey = (m: ChaosLegalMove) =>
+        `${m.from}${m.to}${m.promotion || ''}${m.isChosenOneMove ? '*' : ''}`;
 
       for (let d = 1; d <= maxDepth; d++) {
         if (d > guaranteedDepth && performance.now() > deadline) break;
@@ -710,25 +874,48 @@ export function computeBotMove(options: BotChoiceOptions): Promise<Move | null> 
         let alpha = -Infinity;
 
         for (const move of ordered) {
-          chess.move(move);
-          // Use full window for noisy bots so top candidates get exact scores;
-          // use alpha-beta window for 1800+ bots for deep speed
-          const useTightAlpha = options.profile.noiseCp <= 5;
-          const score = -negamax(
-            chess,
-            d - 1,
-            1,
-            -Infinity,
-            useTightAlpha ? -alpha : Infinity,
-            options.profile.quiescence,
-            budget
+          const tileBonus = revealedTileBonus(
+            move,
+            options.revealedTraps,
+            options.wards,
+            options.profile.elo,
+            turn
           );
-          chess.undo();
+          const useTightAlpha = options.profile.noiseCp <= 5;
+          let score = -MATE_SCORE;
+
+          if (move.isChosenOneMove) {
+            const clone = new Chess(options.fen);
+            const applied = executeChosenOneMove(clone, move.from, move.to, move.promotion);
+            if (!applied) continue;
+            score =
+              -negamax(
+                clone,
+                d - 1,
+                1,
+                -Infinity,
+                useTightAlpha ? -(alpha - tileBonus) : Infinity,
+                options.profile.quiescence,
+                budget
+              ) + tileBonus;
+          } else {
+            chess.move({ from: move.from, to: move.to, promotion: move.promotion });
+            score =
+              -negamax(
+                chess,
+                d - 1,
+                1,
+                -Infinity,
+                useTightAlpha ? -(alpha - tileBonus) : Infinity,
+                options.profile.quiescence,
+                budget
+              ) + tileBonus;
+            chess.undo();
+          }
 
           if (budget.aborted) break;
 
-          const key = `${move.from}${move.to}${move.promotion || ''}`;
-          currentScores.set(key, score);
+          currentScores.set(moveKey(move), score);
           if (score > alpha) {
             alpha = score;
           }
@@ -737,19 +924,18 @@ export function computeBotMove(options: BotChoiceOptions): Promise<Move | null> 
         // CRITICAL: Only commit scores when the ENTIRE depth finished cleanly without abort
         if (!budget.aborted) {
           latestScores = currentScores;
-          ordered = [...ordered].sort((a, b) => {
-            const ka = `${a.from}${a.to}${a.promotion || ''}`;
-            const kb = `${b.from}${b.to}${b.promotion || ''}`;
-            return (latestScores.get(kb) ?? -Infinity) - (latestScores.get(ka) ?? -Infinity);
-          });
+          ordered = [...ordered].sort(
+            (a, b) =>
+              (latestScores.get(moveKey(b)) ?? -Infinity) -
+              (latestScores.get(moveKey(a)) ?? -Infinity)
+          );
         } else {
           break;
         }
       }
 
       const scoredMoves = ordered.map((move) => {
-        const key = `${move.from}${move.to}${move.promotion || ''}`;
-        const trueScore = latestScores.get(key) ?? -MATE_SCORE;
+        const trueScore = latestScores.get(moveKey(move)) ?? -MATE_SCORE;
         const noise = gaussianNoise(options.profile.noiseCp);
         return {
           move,
@@ -796,7 +982,7 @@ export function computeBotMove(options: BotChoiceOptions): Promise<Move | null> 
       }
 
       const elapsed = performance.now() - startMs;
-      setTimeout(() => resolve(chosen), Math.max(0, 340 - elapsed));
+      setTimeout(() => resolve(chosen), Math.max(0, 480 - elapsed));
     }, 20);
   });
 }

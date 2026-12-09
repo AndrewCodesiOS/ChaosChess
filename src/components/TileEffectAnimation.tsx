@@ -171,6 +171,61 @@ export const TileEffectAnimation: React.FC<TileEffectAnimationProps> = ({
     );
   }
 
+  if (effectId === 'line_barrier') {
+    return (
+      <div className="absolute inset-0 pointer-events-none z-30 flex items-center justify-center overflow-visible">
+        <svg viewBox="0 0 64 64" className="w-[125%] h-[125%] animate-barrier-sweep" fill="none">
+          <rect x="26" y="4" width="12" height="56" rx="4" fill="#14B8A6" fillOpacity="0.28" stroke="#2DD4BF" strokeWidth="2.5" />
+          <rect x="4" y="26" width="56" height="12" rx="4" fill="#14B8A6" fillOpacity="0.28" stroke="#2DD4BF" strokeWidth="2.5" />
+          <circle cx="32" cy="32" r="10" fill="#5EEAD4" fillOpacity="0.45" stroke="#0F766E" strokeWidth="2" />
+        </svg>
+      </div>
+    );
+  }
+
+  if (effectId === 'chosen_one') {
+    return (
+      <div className="absolute inset-0 pointer-events-none z-30 flex items-center justify-center overflow-visible">
+        <svg viewBox="0 0 64 64" className="w-[122%] h-[122%] animate-chosen-crown" fill="none">
+          <circle cx="32" cy="32" r="24" fill="#FACC15" fillOpacity="0.22" stroke="#FDE047" strokeWidth="2.8" />
+          <path
+            d="M15 44L12 24L23 31L32 16L41 31L52 24L49 44H15Z"
+            fill="#FACC15"
+            fillOpacity="0.88"
+            stroke="#854D0E"
+            strokeWidth="2.2"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </div>
+    );
+  }
+
+  if (effectId === 'shadow_cloak') {
+    return (
+      <div className="absolute inset-0 pointer-events-none z-30 flex items-center justify-center overflow-visible">
+        <svg viewBox="0 0 64 64" className="w-[118%] h-[118%] animate-shadow-veil" fill="none">
+          <circle cx="32" cy="32" r="24" fill="#312E81" fillOpacity="0.34" stroke="#818CF8" strokeWidth="3" strokeDasharray="8 5" />
+          <circle cx="32" cy="32" r="15" stroke="#C7D2FE" strokeWidth="2" strokeOpacity="0.85" />
+        </svg>
+      </div>
+    );
+  }
+
+  if (effectId === 'poison_curse') {
+    return (
+      <div className="absolute inset-0 pointer-events-none z-30 flex items-center justify-center overflow-visible">
+        <svg viewBox="0 0 64 64" className="w-[122%] h-[122%] animate-poison-cloud" fill="none">
+          <circle cx="32" cy="34" r="21" fill="#65A30D" fillOpacity="0.28" stroke="#A3E635" strokeWidth="2.8" strokeDasharray="7 4" />
+          <circle cx="22" cy="24" r="5" fill="#84CC16" fillOpacity="0.82" />
+          <circle cx="42" cy="22" r="4" fill="#BEF264" fillOpacity="0.88" />
+          <circle cx="33" cy="14" r="3.2" fill="#A3E635" fillOpacity="0.9" />
+          <circle cx="44" cy="39" r="3.5" fill="#84CC16" fillOpacity="0.75" />
+        </svg>
+      </div>
+    );
+  }
+
   // Reinforce primary square summoning diamond
   return (
     <div className="absolute inset-0 pointer-events-none z-30 flex items-center justify-center overflow-visible">

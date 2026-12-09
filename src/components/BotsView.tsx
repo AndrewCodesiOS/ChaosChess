@@ -1,13 +1,22 @@
 import React, { useState } from 'react';
 import type { Color } from 'chess.js';
+import { Check } from 'lucide-react';
 import { BOT_PROFILES } from '../engine/chessEngine';
-import type { BotProfile } from '../types/chess';
+import { TIME_CONTROLS, type BotProfile, type TimeControlId } from '../types/chess';
+import type { PlayerStats } from '../utils/stats';
 import { BotEmblem } from './BotEmblem';
 
 interface BotsViewProps {
   selectedBotId: string;
   cardsEnabled: boolean;
-  onStartBotMatch: (botId: string, playerColor: Color, withCards: boolean) => void;
+  timeControl: TimeControlId;
+  stats: PlayerStats;
+  onStartBotMatch: (
+    botId: string,
+    playerColor: Color,
+    withCards: boolean,
+    timeControl: TimeControlId
+  ) => void;
 }
 
 function openingLabel(bookMaxPly: number): string {
@@ -19,17 +28,27 @@ function openingLabel(bookMaxPly: number): string {
   return 'Complete repertoire';
 }
 
+const CLOCK_IDS: TimeControlId[] = ['untimed', '3+2', '5+0', '10+0'];
+
 export const BotsView: React.FC<BotsViewProps> = ({
   selectedBotId,
   cardsEnabled,
+  timeControl,
+  stats,
   onStartBotMatch,
 }) => {
   const [playAs, setPlayAs] = useState<Color>('w');
   const [useCards, setUseCards] = useState<boolean>(cardsEnabled);
+  const [clockId, setClockId] = useState<TimeControlId>(timeControl);
+
+  const defeatedCount = BOT_PROFILES.filter((b) => {
+    const rec = stats.defeatedBots[b.id];
+    return Boolean(rec && (rec.classic || rec.chaos));
+  }).length;
 
   return (
-    <section className="max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-10">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-8 border-b border-slate-200 dark:border-slate-800">
+    <section className="max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-8">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-7 border-b border-slate-200 dark:border-slate-800">
         <div className="max-w-2xl">
           <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-slate-900 dark:text-slate-50 [text-wrap:balance]">
             Opponents of the Board
@@ -37,11 +56,11 @@ export const BotsView: React.FC<BotsViewProps> = ({
           <p className="mt-2.5 text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed">
             Climb six calibrated ELO tiers—from The Initiate to the floating white-gloved{' '}
             <span className="text-slate-900 dark:text-slate-100 font-medium">Game Master</span> who
-            arms Omen’s mystery tiles. Everything runs 100% locally offline.
+            arms Chaos Chess’s mystery tiles. Everything runs 100% locally offline.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <div className="flex items-center p-1 rounded-lg bg-slate-200/70 dark:bg-slate-800/80">
             <button
               type="button"
@@ -52,7 +71,7 @@ export const BotsView: React.FC<BotsViewProps> = ({
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
               }`}
             >
-              Play White
+              White
             </button>
             <button
               type="button"
@@ -63,8 +82,26 @@ export const BotsView: React.FC<BotsViewProps> = ({
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
               }`}
             >
-              Play Black
+              Black
             </button>
+          </div>
+
+          <div className="flex items-center p-1 rounded-lg bg-slate-200/70 dark:bg-slate-800/80">
+            {CLOCK_IDS.map((cid) => (
+              <button
+                key={cid}
+                type="button"
+                onClick={() => setClockId(cid)}
+                className={`px-2.5 py-1.5 font-mono text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  clockId === cid
+                    ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                }`}
+                title={TIME_CONTROLS[cid].label}
+              >
+                {cid === 'untimed' ? 'Untimed' : cid}
+              </button>
+            ))}
           </div>
 
           <button
@@ -81,10 +118,36 @@ export const BotsView: React.FC<BotsViewProps> = ({
         </div>
       </div>
 
+      {/* Personal Offline Record Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151921] px-4 py-3 text-xs text-slate-600 dark:text-slate-300">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="font-semibold text-slate-900 dark:text-slate-100">Your Record</span>
+          <span className="font-mono">
+            {stats.wins}W – {stats.losses}L – {stats.draws}D
+          </span>
+          <span className="text-slate-400" aria-hidden="true">·</span>
+          <span>
+            Streak <strong className="font-mono text-slate-900 dark:text-slate-100">{stats.currentStreak}</strong>
+            {stats.bestStreak > 0 && (
+              <span className="text-slate-500 dark:text-slate-400"> (best {stats.bestStreak})</span>
+            )}
+          </span>
+          <span className="text-slate-400" aria-hidden="true">·</span>
+          <span>
+            Tiles triggered <strong className="font-mono text-slate-900 dark:text-slate-100">{stats.tilesTriggered}</strong>
+          </span>
+        </div>
+
+        <span className="font-mono text-xs text-[#0F766E] dark:text-teal-400 font-semibold">
+          Ladder {defeatedCount}/{BOT_PROFILES.length} defeated
+        </span>
+      </div>
+
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {BOT_PROFILES.map((bot: BotProfile) => {
           const isCurrent = bot.id === selectedBotId;
           const isGameMaster = bot.id === 'master-2100';
+          const record = stats.defeatedBots[bot.id];
 
           return (
             <div
@@ -133,6 +196,31 @@ export const BotsView: React.FC<BotsViewProps> = ({
                 <p className="mt-4 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                   {bot.description}
                 </p>
+
+                {/* Defeat checklist status */}
+                <div className="mt-3.5 flex items-center gap-3 text-[11px]">
+                  <span
+                    className={`inline-flex items-center gap-1 ${
+                      record?.classic
+                        ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                        : 'text-slate-400 dark:text-slate-500'
+                    }`}
+                  >
+                    {record?.classic && <Check className="w-3 h-3" />}
+                    <span>Classic {record?.classic ? 'beaten' : 'unbeaten'}</span>
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
+                  <span
+                    className={`inline-flex items-center gap-1 ${
+                      record?.chaos
+                        ? 'text-teal-600 dark:text-teal-400 font-medium'
+                        : 'text-slate-400 dark:text-slate-500'
+                    }`}
+                  >
+                    {record?.chaos && <Check className="w-3 h-3" />}
+                    <span>Chaos {record?.chaos ? 'beaten' : 'unbeaten'}</span>
+                  </span>
+                </div>
               </div>
 
               <div className="mt-5 pt-4 border-t border-slate-200/70 dark:border-slate-800/80 flex items-center justify-between gap-3">
@@ -141,7 +229,7 @@ export const BotsView: React.FC<BotsViewProps> = ({
                 </span>
                 <button
                   type="button"
-                  onClick={() => onStartBotMatch(bot.id, playAs, useCards)}
+                  onClick={() => onStartBotMatch(bot.id, playAs, useCards, clockId)}
                   className={`px-4 py-2 rounded-lg text-xs font-medium transition-opacity whitespace-nowrap cursor-pointer ${
                     isGameMaster
                       ? 'bg-[#0F766E] text-white hover:bg-[#0D655E]'
@@ -158,13 +246,13 @@ export const BotsView: React.FC<BotsViewProps> = ({
 
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151921] p-6">
         <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-          How ELO calibration works offline
+          Tile-aware offline engine
         </h3>
         <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-          Omen’s built-in engine combines PeSTO tapered middlegame/endgame piece-square tables,
-          alpha-beta pruning, quiescence capture search, and an ECO opening library. Lower tiers
-          introduce calibrated evaluation noise and shallower horizons rather than random moves,
-          building steadily up to the Game Master at 2100 ELO.
+          Chaos Chess’s built-in engine combines PeSTO tapered evaluation, alpha-beta pruning,
+          quiescence capture search, and an ECO opening book. On Revealed boards, stronger bots
+          actively chase Boons and sidestep Hazards—while Hidden mystery tiles remain genuinely
+          unknown to both sides.
         </p>
       </div>
     </section>

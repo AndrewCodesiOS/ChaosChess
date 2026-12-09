@@ -1,8 +1,83 @@
 import type { Color, PieceSymbol, Square } from 'chess.js';
 import { Chess } from 'chess.js';
-import type { BoardTile, TileEffectDef, TileEffectId } from '../types/chess';
+import type {
+  BoardTile,
+  ChaosLegalMove,
+  ChosenOneBuff,
+  LineBarrier,
+  ShadowCloak,
+  StasisLock,
+  TileEffectDef,
+  TileEffectId,
+} from '../types/chess';
 
 export const TILE_EFFECTS: Record<TileEffectId, TileEffectDef> = {
+  // === BOONS (7) ===
+  line_barrier: {
+    id: 'line_barrier',
+    name: 'Line Barrier',
+    kind: 'boon',
+    summary: 'Blocks a full vertical or horizontal line for 1 turn.',
+    ruleDetail:
+      'Projects an energy wall across the entire vertical file or horizontal rank of this square—enemy pieces cannot land on any square along that line on their next turn.',
+    accentHex: '#0D9488',
+  },
+  chosen_one: {
+    id: 'chosen_one',
+    name: 'Chosen One',
+    kind: 'boon',
+    summary: 'Empowers the piece to move like a Queen next turn.',
+    ruleDetail:
+      'Crowns the landing non-King piece in sovereign light so it can move like a Queen on its owner’s next turn. Queens that land here receive an Extra Life instead.',
+    accentHex: '#EAB308',
+  },
+  aegis_ward: {
+    id: 'aegis_ward',
+    name: 'Extra Life',
+    kind: 'boon',
+    summary: 'Absorbs the next capture or Tile Hazard.',
+    ruleDetail:
+      'Grants the landing non-King piece a one-hit Extra Life. The next enemy capture—or the next Hazard tile it steps on—breaks the Extra Life instead of harming the piece.',
+    accentHex: '#0F766E',
+  },
+  shadow_cloak: {
+    id: 'shadow_cloak',
+    name: 'Shadow Cloak',
+    kind: 'boon',
+    summary: 'Makes the landing piece untargetable for 1 turn.',
+    ruleDetail:
+      'Veils the landing non-King piece in shadow until its owner’s next turn—enemy pieces cannot capture it while cloaked.',
+    accentHex: '#6366F1',
+  },
+  tempo_surge: {
+    id: 'tempo_surge',
+    name: 'Tempo Surge',
+    kind: 'boon',
+    summary: 'Grants an immediate bonus turn.',
+    ruleDetail:
+      'Any non-King piece landing here without giving check grants its player an immediate second consecutive move to seize the initiative.',
+    accentHex: '#D97706',
+  },
+  pawn_ascension: {
+    id: 'pawn_ascension',
+    name: 'Ascension',
+    kind: 'boon',
+    summary: 'Upgrades a piece one tier (P→N, N/B→R).',
+    ruleDetail:
+      'Elevates a Pawn into a Knight or a Knight/Bishop into a Rook. Rooks and Queens that step on Ascension receive an Extra Life instead.',
+    accentHex: '#CA8A04',
+  },
+  reinforce: {
+    id: 'reinforce',
+    name: 'Reinforce',
+    kind: 'boon',
+    summary: 'Rallies a fresh friendly Pawn onto an open square.',
+    ruleDetail:
+      'Summons a new friendly Pawn onto an open adjacent square (or home pawn rank) to bolster your structure around the triggered tile.',
+    accentHex: '#059669',
+  },
+
+  // === HAZARDS (5) ===
   false_floor: {
     id: 'false_floor',
     name: 'False Floor',
@@ -39,53 +114,30 @@ export const TILE_EFFECTS: Record<TileEffectId, TileEffectDef> = {
       'Cracks a landing Queen into a Rook, a Rook into a Bishop, or a Bishop/Knight into a Pawn. Pawns that step here are knocked back one square if open.',
     accentHex: '#E11D48',
   },
-  tempo_surge: {
-    id: 'tempo_surge',
-    name: 'Tempo Surge',
-    kind: 'boon',
-    summary: 'Grants an immediate bonus turn.',
+  poison_curse: {
+    id: 'poison_curse',
+    name: 'Poison',
+    kind: 'hazard',
+    summary: 'Poisons the piece—it perishes after 3 of its owner’s turns.',
     ruleDetail:
-      'Any non-King piece landing here without giving check grants its player an immediate second consecutive move to seize the initiative.',
-    accentHex: '#D97706',
-  },
-  aegis_ward: {
-    id: 'aegis_ward',
-    name: 'Aegis Ward',
-    kind: 'boon',
-    summary: 'Grants a one-hit capture shield.',
-    ruleDetail:
-      'Wraps the landing non-King piece in a geometric ward. The next capture attempt against it shatters the shield instead of taking the piece.',
-    accentHex: '#0F766E',
-  },
-  pawn_ascension: {
-    id: 'pawn_ascension',
-    name: 'Ascension',
-    kind: 'boon',
-    summary: 'Upgrades a piece one tier (P→N, N/B→R).',
-    ruleDetail:
-      'Elevates a Pawn into a Knight or a Knight/Bishop into a Rook. Rooks and Queens that step on Ascension receive an Aegis Ward shield instead.',
-    accentHex: '#CA8A04',
-  },
-  reinforce: {
-    id: 'reinforce',
-    name: 'Reinforce',
-    kind: 'boon',
-    summary: 'Rallies a fresh friendly Pawn onto an open square.',
-    ruleDetail:
-      'Summons a new friendly Pawn onto an open adjacent square (or home pawn rank) to bolster your structure around the triggered tile.',
-    accentHex: '#059669',
+      'Infects the landing non-King piece with creeping venom. At the end of 3 of its owner’s turns, the poisoned piece perishes off the board (unless saved by Extra Life or shielding its King from check).',
+    accentHex: '#65A30D',
   },
 };
 
 export const ALL_TILE_EFFECT_IDS: TileEffectId[] = [
+  'line_barrier',
+  'chosen_one',
+  'aegis_ward',
+  'shadow_cloak',
+  'tempo_surge',
+  'pawn_ascension',
+  'reinforce',
   'false_floor',
   'stasis_snare',
   'phantom_warp',
   'shatter_hex',
-  'tempo_surge',
-  'aegis_ward',
-  'pawn_ascension',
-  'reinforce',
+  'poison_curse',
 ];
 
 // Backwards-compatible exports
@@ -124,8 +176,8 @@ export function createSeededRng(seed: string): () => number {
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
 
 /**
- * Generates symmetrically balanced mystery tile effects across ranks 3–6
- * so neither player has an unfair opening bias, deterministically derived from match seed.
+ * Generates up to 16 symmetrically balanced mystery tiles (8 mirrored pairs across ranks 3–6)
+ * so neither player has an opening advantage, deterministically derived from the match seed.
  */
 export function generateBoardTraps(
   seed: string,
@@ -135,9 +187,9 @@ export function generateBoardTraps(
   const validPool = enabledIds.filter((id) => Boolean(TILE_EFFECTS[id]));
   const pool = validPool.length > 0 ? validPool : ALL_TILE_EFFECT_IDS;
   const rng = createSeededRng(`tiles:${seed}`);
-  const pairCount = Math.max(1, Math.min(4, Math.floor(count / 2)));
+  const pairCount = Math.max(1, Math.min(8, Math.floor(count / 2)));
 
-  // Candidate pairs: (file, rank 3 or 4) mirrored to (mirrored file, rank 6 or 5)
+  // 16 symmetric candidate pairs covering all 32 squares of ranks 3–6
   const candidates: Array<[Square, Square]> = [];
   for (let f = 0; f < 8; f++) {
     for (const r of [3, 4]) {
@@ -149,13 +201,11 @@ export function generateBoardTraps(
     }
   }
 
-  // Fisher-Yates shuffle
   for (let i = candidates.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
   }
 
-  // Shuffle effect pool so different effects are preferred before repeating
   const shuffledPool = [...pool];
   for (let i = shuffledPool.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
@@ -181,6 +231,52 @@ export function generateBoardTraps(
 }
 
 /**
+ * Generates a fresh symmetric pair of mystery tiles mid-match (empty middle squares only)
+ * for Game Master Mid-Match Drops.
+ */
+export function generateMidMatchDrop(
+  seed: string,
+  ply: number,
+  existingTraps: BoardTile[],
+  chess: Chess,
+  enabledIds: TileEffectId[]
+): BoardTile[] {
+  const activeCount = existingTraps.filter((t) => !t.triggered).length;
+  if (activeCount >= 16) return [];
+
+  const validPool = enabledIds.filter((id) => Boolean(TILE_EFFECTS[id]));
+  const pool = validPool.length > 0 ? validPool : ALL_TILE_EFFECT_IDS;
+  const activeSquares = new Set(existingTraps.filter((t) => !t.triggered).map((t) => t.square));
+
+  const candidates: Array<[Square, Square]> = [];
+  for (let f = 0; f < 8; f++) {
+    for (const r of [3, 4]) {
+      const sqA = `${FILES[f]}${r}` as Square;
+      const sqB = `${FILES[7 - f]}${9 - r}` as Square;
+      if (
+        !activeSquares.has(sqA) &&
+        !activeSquares.has(sqB) &&
+        !chess.get(sqA) &&
+        !chess.get(sqB)
+      ) {
+        candidates.push([sqA, sqB]);
+      }
+    }
+  }
+
+  if (candidates.length === 0) return [];
+
+  const rng = createSeededRng(`drop:${seed}:${ply}`);
+  const [sqA, sqB] = candidates[Math.floor(rng() * candidates.length)];
+  const effectId = pool[Math.floor(rng() * pool.length)];
+
+  return [
+    { square: sqA, cardId: effectId, triggered: false },
+    { square: sqB, cardId: effectId, triggered: false },
+  ];
+}
+
+/**
  * Safely mutates a FEN's side-to-move while clearing en passant to preserve legal FEN.
  */
 export function flipFenTurn(fen: string, targetTurn: Color): string {
@@ -190,7 +286,7 @@ export function flipFenTurn(fen: string, targetTurn: Color): string {
   return parts.join(' ');
 }
 
-function isSelfKingSafe(fen: string, color: Color): boolean {
+export function isSelfKingSafe(fen: string, color: Color): boolean {
   try {
     const checkSelf = new Chess(flipFenTurn(fen, color));
     return !checkSelf.inCheck();
@@ -199,8 +295,180 @@ function isSelfKingSafe(fen: string, color: Color): boolean {
   }
 }
 
+export function isSquareBlockedByBarrier(
+  sq: Square,
+  barrier: LineBarrier | null,
+  moverColor: Color
+): boolean {
+  if (!barrier || barrier.blockedColor !== moverColor) return false;
+  return barrier.axis === 'file' ? sq[0] === barrier.target : sq[1] === barrier.target;
+}
+
 /**
- * False Floor: removes the landing non-King piece if doing so does not illegally expose its own King to check.
+ * Unified legal move calculator for Chaos Chess (used by Board UI, Move Executor, and Bot AI).
+ * - Adds Queen-style sliding moves for a Chosen One empowered piece (check-safe)
+ * - Enforces Stasis Snare, Line Barrier, and Shadow Cloak with automatic check-escape fallback
+ */
+export function getChaosLegalMoves(
+  chess: Chess,
+  opts: {
+    stasisLock?: StasisLock | null;
+    lineBarrier?: LineBarrier | null;
+    shadowCloak?: ShadowCloak | null;
+    chosenOne?: ChosenOneBuff | null;
+  } = {}
+): ChaosLegalMove[] {
+  const turn = chess.turn();
+  const stdVerbose = chess.moves({ verbose: true });
+
+  const allMoves: ChaosLegalMove[] = stdVerbose.map((m) => ({
+    from: m.from,
+    to: m.to,
+    piece: m.piece,
+    captured: m.captured,
+    promotion: m.promotion,
+    isChosenOneMove: false,
+  }));
+
+  // Add Queen-ray moves for Chosen One piece
+  if (opts.chosenOne && opts.chosenOne.color === turn) {
+    const sq = opts.chosenOne.square;
+    const pc = chess.get(sq);
+    if (pc && pc.color === turn && pc.type !== 'k') {
+      const existingTargets = new Set(
+        allMoves.filter((m) => m.from === sq).map((m) => m.to)
+      );
+      const fileIdx = FILES.indexOf(sq[0] as (typeof FILES)[number]);
+      const rankNum = Number(sq[1]);
+      const dirs = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+        [1, 1],
+        [1, -1],
+        [-1, 1],
+        [-1, -1],
+      ];
+
+      for (const [df, dr] of dirs) {
+        let nf = fileIdx + df;
+        let nr = rankNum + dr;
+        while (nf >= 0 && nf < 8 && nr >= 1 && nr <= 8) {
+          const targetSq = `${FILES[nf]}${nr}` as Square;
+          const occupant = chess.get(targetSq);
+          if (occupant && occupant.color === turn) break;
+          if (occupant && occupant.type === 'k') break;
+
+          if (!existingTargets.has(targetSq)) {
+            const isPawnPromo =
+              pc.type === 'p' && ((turn === 'w' && nr === 8) || (turn === 'b' && nr === 1));
+            const test = new Chess(chess.fen());
+            test.remove(sq);
+            test.put({ type: isPawnPromo ? 'q' : pc.type, color: turn }, targetSq);
+            if (isSelfKingSafe(test.fen(), turn)) {
+              allMoves.push({
+                from: sq,
+                to: targetSq,
+                piece: pc.type,
+                captured: occupant?.type,
+                promotion: isPawnPromo ? 'q' : undefined,
+                isChosenOneMove: true,
+              });
+              existingTargets.add(targetSq);
+            }
+          }
+
+          if (occupant) break;
+          nf += df;
+          nr += dr;
+        }
+      }
+    }
+  }
+
+  let filtered = allMoves;
+
+  // 1. Stasis Snare: frozen piece cannot move unless it's the only piece with legal moves
+  if (opts.stasisLock && opts.stasisLock.color === turn) {
+    const withoutStasis = filtered.filter((m) => m.from !== opts.stasisLock!.square);
+    if (withoutStasis.length > 0) filtered = withoutStasis;
+  }
+
+  // 2. Shadow Cloak: enemy cannot capture the cloaked piece unless no other legal moves exist
+  if (opts.shadowCloak && opts.shadowCloak.color !== turn) {
+    const withoutCloaked = filtered.filter((m) => m.to !== opts.shadowCloak!.square);
+    if (withoutCloaked.length > 0) filtered = withoutCloaked;
+  }
+
+  // 3. Line Barrier: enemy cannot land on any square along the blocked file/rank (check-safe fallback)
+  if (opts.lineBarrier && opts.lineBarrier.blockedColor === turn) {
+    const withoutBarrier = filtered.filter(
+      (m) => !isSquareBlockedByBarrier(m.to, opts.lineBarrier!, turn)
+    );
+    if (withoutBarrier.length > 0) filtered = withoutBarrier;
+  }
+
+  return filtered;
+}
+
+/**
+ * Executes a Chosen One Queen-ray move directly on a Chess instance, updating turn, castling,
+ * en passant, and move clocks cleanly.
+ */
+export function executeChosenOneMove(
+  chess: Chess,
+  from: Square,
+  to: Square,
+  promotion?: PieceSymbol
+): {
+  piece: PieceSymbol;
+  captured?: PieceSymbol;
+  promotion?: PieceSymbol;
+  san: string;
+} | null {
+  const moving = chess.get(from);
+  if (!moving || moving.color !== chess.turn()) return null;
+
+  const target = chess.get(to);
+  if (target && (target.color === moving.color || target.type === 'k')) return null;
+
+  const nextColor: Color = moving.color === 'w' ? 'b' : 'w';
+  const rankNum = Number(to[1]);
+  const finalPromo =
+    moving.type === 'p' && ((moving.color === 'w' && rankNum === 8) || (moving.color === 'b' && rankNum === 1))
+      ? promotion || 'q'
+      : undefined;
+
+  chess.remove(from);
+  chess.put({ type: finalPromo || moving.type, color: moving.color }, to);
+
+  // Advance turn & move counters cleanly in FEN
+  const parts = chess.fen().split(' ');
+  parts[1] = nextColor;
+  parts[3] = '-';
+  const halfMove = target || moving.type === 'p' ? 0 : (Number(parts[4]) || 0) + 1;
+  const fullMove = moving.color === 'b' ? (Number(parts[5]) || 1) + 1 : Number(parts[5]) || 1;
+  parts[4] = String(halfMove);
+  parts[5] = String(fullMove);
+  chess.load(parts.join(' '));
+
+  const piecePrefix = moving.type === 'p' ? (target ? from[0] : '') : moving.type.toUpperCase();
+  const cap = target ? 'x' : '';
+  const promoText = finalPromo ? `=${finalPromo.toUpperCase()}` : '';
+  const checkSuffix = chess.isCheckmate() ? '#' : chess.inCheck() ? '+' : '';
+  const san = `${piecePrefix}${cap}${to}${promoText}${checkSuffix}★`;
+
+  return {
+    piece: moving.type,
+    captured: target?.type,
+    promotion: finalPromo,
+    san,
+  };
+}
+
+/**
+ * False Floor: removes the landing non-King piece if doing so does not expose its own King to check.
  */
 export function applyFalseFloor(
   chess: Chess,
@@ -292,7 +560,6 @@ export function applyShatterHex(
     return null;
   }
 
-  // Pawn: knock back 1 rank toward home if open and safe
   if (piece === 'p') {
     const file = landingSquare[0];
     const rank = Number(landingSquare[1]);
@@ -315,7 +582,27 @@ export function applyShatterHex(
 }
 
 /**
- * Ascension: upgrades P->N, N/B->R; Rooks and Queens receive an Aegis Ward shield.
+ * Poison expiry: removes a poisoned non-King piece once its 3-turn countdown ends
+ * (spared if removing it would illegally expose its own King to check).
+ */
+export function applyPoisonPerish(
+  chess: Chess,
+  square: Square,
+  color: Color
+): PieceSymbol | null {
+  const piece = chess.get(square);
+  if (!piece || piece.color !== color || piece.type === 'k') return null;
+  const test = new Chess(chess.fen());
+  test.remove(square);
+  if (isSelfKingSafe(test.fen(), color)) {
+    chess.remove(square);
+    return piece.type;
+  }
+  return null;
+}
+
+/**
+ * Ascension: upgrades P->N, N/B->R; Rooks and Queens receive an Extra Life instead.
  */
 export function applyPawnAscension(
   chess: Chess,
@@ -345,7 +632,6 @@ export function applyPawnAscension(
     return null;
   }
 
-  // Rooks and Queens already high-tier: grant Aegis Ward instead
   return { kind: 'warded', square: landingSquare };
 }
 
@@ -402,4 +688,12 @@ export function applyReinforce(
     }
   }
   return null;
+}
+
+/**
+ * Picks deterministic vertical ('file') or horizontal ('rank') orientation for Line Barrier.
+ */
+export function pickLineBarrierAxis(seedKey: string): 'file' | 'rank' {
+  const rng = createSeededRng(seedKey);
+  return rng() < 0.5 ? 'file' : 'rank';
 }

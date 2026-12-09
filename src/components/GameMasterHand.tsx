@@ -22,7 +22,7 @@ interface MasterHandSvgProps {
 
 /**
  * Sculpted floating white-gloved right hand modeled after classic arena boss Master Hand,
- * crafted in Omen's clean architectural SVG vector style.
+ * crafted in Chaos Chess's clean architectural SVG vector style.
  */
 export const MasterHandSvg: React.FC<MasterHandSvgProps> = ({
   pose = 'hover',
@@ -128,23 +128,22 @@ interface GameMasterDealerOverlayProps {
   orientation: Color;
   activeIndex: number; // -1 entering, 0..tiles.length-1 placing tile i, >= tiles.length exiting
   isStamping: boolean;
-  onSkip: () => void;
 }
 
 /**
- * Full-board choreography overlay showing the Game Master's floating white-gloved hand
- * sweeping across the chessboard and stamping mystery tiles into place before the match begins.
+ * Unobtrusive floating white-gloved hand choreography sweeping across the chessboard
+ * to stamp mystery tiles into place with zero popup chrome or dimming.
  */
 export const GameMasterDealerOverlay: React.FC<GameMasterDealerOverlayProps> = ({
   tiles,
   orientation,
   activeIndex,
   isStamping,
-  onSkip,
 }) => {
   const isEntering = activeIndex < 0;
   const isExiting = activeIndex >= tiles.length;
   const currentTile = !isEntering && !isExiting ? tiles[activeIndex] : null;
+  const isFast = tiles.length >= 8;
 
   const target = currentTile
     ? squareToPercent(currentTile.square, orientation)
@@ -154,13 +153,9 @@ export const GameMasterDealerOverlay: React.FC<GameMasterDealerOverlayProps> = (
 
   return (
     <div
-      className="absolute inset-0 z-30 pointer-events-auto overflow-hidden"
-      aria-live="polite"
-      aria-label="Game Master placing mystery tiles"
+      className="absolute inset-0 z-30 pointer-events-none overflow-hidden"
+      aria-hidden="true"
     >
-      {/* Subtle theatrical vignette while the Game Master arms the board */}
-      <div className="absolute inset-0 bg-slate-950/12 pointer-events-none transition-opacity duration-300" />
-
       {/* Radial sealing ripple on the currently stamped square */}
       {currentTile && isStamping && (
         <div
@@ -177,14 +172,14 @@ export const GameMasterDealerOverlay: React.FC<GameMasterDealerOverlayProps> = (
 
       {/* Ground shadow tracking beneath the floating Master Hand */}
       <div
-        className="absolute pointer-events-none transition-all duration-220 ease-out"
+        className={`absolute pointer-events-none transition-all ease-out ${isFast ? 'duration-125' : 'duration-180'}`}
         style={{
           left: `${target.x}%`,
           top: `${target.y}%`,
           width: isStamping ? '14%' : '18%',
           height: isStamping ? '5%' : '6.5%',
           transform: `translate(-50%, ${isStamping ? '10%' : '45%'})`,
-          opacity: isEntering || isExiting ? 0 : isStamping ? 0.55 : 0.34,
+          opacity: isEntering || isExiting ? 0 : isStamping ? 0.52 : 0.3,
         }}
       >
         <div className="w-full h-full rounded-full bg-slate-950 blur-[4px]" />
@@ -192,7 +187,7 @@ export const GameMasterDealerOverlay: React.FC<GameMasterDealerOverlayProps> = (
 
       {/* The Floating White-Gloved Master Hand */}
       <div
-        className="absolute pointer-events-none transition-all duration-220 ease-out"
+        className={`absolute pointer-events-none transition-all ease-out ${isFast ? 'duration-125' : 'duration-180'}`}
         style={{
           left: `${target.x}%`,
           top: `${target.y}%`,
@@ -208,22 +203,28 @@ export const GameMasterDealerOverlay: React.FC<GameMasterDealerOverlayProps> = (
       >
         <MasterHandSvg pose={isStamping ? 'place' : 'hover'} />
       </div>
+    </div>
+  );
+};
 
-      {/* Unobtrusive status bar + instant Skip button */}
-      <div className="absolute bottom-2.5 inset-x-0 flex justify-center pointer-events-none">
-        <div className="pointer-events-auto inline-flex items-center gap-2.5 rounded-lg border border-slate-700/80 bg-[#111418]/90 backdrop-blur-md px-3 py-1.5 text-xs text-slate-100 shadow-lg">
-          <span className="font-medium">
-            Game Master arming tiles ({Math.min(Math.max(activeIndex + 1, 0), tiles.length)}/{tiles.length})
-          </span>
-          <button
-            type="button"
-            onClick={onSkip}
-            className="text-teal-400 hover:text-teal-300 font-semibold cursor-pointer pl-1 border-l border-slate-700"
-          >
-            Skip
-          </button>
-        </div>
-      </div>
+interface GameMasterReactionOverlayProps {
+  eventId: string;
+}
+
+/**
+ * Brief dramatic floating-hand snap gesture at the upper corner of the board
+ * whenever a major Hazard triggers during a match.
+ */
+export const GameMasterReactionOverlay: React.FC<GameMasterReactionOverlayProps> = ({
+  eventId,
+}) => {
+  return (
+    <div
+      key={`gm-react-${eventId}`}
+      className="absolute top-1.5 right-1.5 w-[17%] h-[19%] pointer-events-none z-30 animate-gm-react"
+      aria-hidden="true"
+    >
+      <MasterHandSvg pose="place" />
     </div>
   );
 };
