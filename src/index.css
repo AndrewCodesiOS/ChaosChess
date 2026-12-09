@@ -1,0 +1,205 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Fraunces', Georgia, serif;
+    --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1, h2, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@keyframes subtlePop {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-subtle-pop {
+  animation: subtlePop 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* =========================================================
+   Tile Effect Board Animations (100% GPU-composited)
+   ========================================================= */
+
+/* 1. False Floor: trapdoor swings open + piece falls into abyss */
+@keyframes trapdoorPit {
+  0% { opacity: 0; transform: scale(0.35); }
+  20% { opacity: 1; transform: scale(1); }
+  78% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(0.9); }
+}
+
+@keyframes trapdoorLeft {
+  0% { transform: scaleX(1); opacity: 0.9; }
+  24% { transform: scaleX(0.18) skewY(12deg); opacity: 0.85; }
+  78% { transform: scaleX(0.18) skewY(12deg); opacity: 0.65; }
+  100% { transform: scaleX(1); opacity: 0; }
+}
+
+@keyframes trapdoorRight {
+  0% { transform: scaleX(1); opacity: 0.9; }
+  24% { transform: scaleX(0.18) skewY(-12deg); opacity: 0.85; }
+  78% { transform: scaleX(0.18) skewY(-12deg); opacity: 0.65; }
+  100% { transform: scaleX(1); opacity: 0; }
+}
+
+@keyframes pieceFallThrough {
+  0% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
+  18% { opacity: 1; transform: translateY(-4%) scale(1.04) rotate(-6deg); }
+  45% { opacity: 0.95; transform: translateY(14%) scale(0.76) rotate(12deg); }
+  82% { opacity: 0.25; transform: translateY(34%) scale(0.24) rotate(26deg); }
+  100% { opacity: 0; transform: translateY(42%) scale(0.08) rotate(34deg); }
+}
+
+.animate-trapdoor-pit {
+  animation: trapdoorPit 1150ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.animate-trapdoor-left {
+  transform-origin: left center;
+  animation: trapdoorLeft 1150ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.animate-trapdoor-right {
+  transform-origin: right center;
+  animation: trapdoorRight 1150ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.animate-piece-fall {
+  animation: pieceFallThrough 1050ms cubic-bezier(0.55, 0.05, 0.67, 0.19) forwards;
+}
+
+/* 2. Stasis Snare: crystalline frost lock snapping inward */
+@keyframes stasisSnap {
+  0% { opacity: 0; transform: scale(1.45) rotate(24deg); }
+  30% { opacity: 1; transform: scale(0.96) rotate(0deg); }
+  75% { opacity: 0.95; transform: scale(1) rotate(0deg); }
+  100% { opacity: 0; transform: scale(1.06) rotate(0deg); }
+}
+.animate-stasis-snap {
+  animation: stasisSnap 1050ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* 3. Phantom Warp: vortex collapse + arrival ring */
+@keyframes warpVortex {
+  0% { opacity: 0; transform: scale(0.4) rotate(0deg); }
+  25% { opacity: 1; transform: scale(1.1) rotate(90deg); }
+  80% { opacity: 0.85; transform: scale(0.35) rotate(260deg); }
+  100% { opacity: 0; transform: scale(0.1) rotate(340deg); }
+}
+@keyframes warpVanish {
+  0% { opacity: 1; transform: scale(1) rotate(0deg); }
+  65% { opacity: 0.5; transform: scale(0.42) rotate(140deg); }
+  100% { opacity: 0; transform: scale(0.08) rotate(240deg); }
+}
+@keyframes warpArrive {
+  0% { opacity: 0; transform: scale(0.35); }
+  35% { opacity: 1; transform: scale(1.12); }
+  100% { opacity: 0; transform: scale(1.35); }
+}
+.animate-warp-vortex {
+  animation: warpVortex 1050ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+.animate-warp-vanish {
+  animation: warpVanish 900ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+.animate-warp-arrive {
+  animation: warpArrive 1000ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* 4. Shatter Hex: fracture flash + outward shards */
+@keyframes shatterBurst {
+  0% { opacity: 0; transform: scale(0.45); }
+  20% { opacity: 1; transform: scale(1.08); }
+  70% { opacity: 0.85; transform: scale(1.22); }
+  100% { opacity: 0; transform: scale(1.4); }
+}
+.animate-shatter-burst {
+  animation: shatterBurst 950ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* 5. Tempo Surge: concentric shockwave + rising chevrons */
+@keyframes tempoWave {
+  0% { opacity: 0.95; transform: scale(0.45); }
+  100% { opacity: 0; transform: scale(1.48); }
+}
+@keyframes tempoChevrons {
+  0% { opacity: 0; transform: translateY(22%); }
+  30% { opacity: 1; transform: translateY(0%); }
+  100% { opacity: 0; transform: translateY(-28%); }
+}
+.animate-tempo-wave {
+  animation: tempoWave 950ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.animate-tempo-chevrons {
+  animation: tempoChevrons 950ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* 6. Aegis Ward: hexagonal barrier pulse + shatter */
+@keyframes aegisLock {
+  0% { opacity: 0; transform: scale(1.32); }
+  30% { opacity: 1; transform: scale(0.98); }
+  75% { opacity: 0.95; transform: scale(1.02); }
+  100% { opacity: 0; transform: scale(1.1); }
+}
+.animate-aegis-lock {
+  animation: aegisLock 1050ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* 7. Ascension: golden light pillars & diamonds rising */
+@keyframes ascendBeam {
+  0% { opacity: 0; transform: translateY(24%) scaleY(0.5); }
+  30% { opacity: 1; transform: translateY(0%) scaleY(1); }
+  100% { opacity: 0; transform: translateY(-24%) scaleY(1.15); }
+}
+.animate-ascend-beam {
+  animation: ascendBeam 1050ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* 8. Reinforce: summoning sigil + gentle drop */
+@keyframes reinforceSigil {
+  0% { opacity: 0; transform: scale(0.5) rotate(-45deg); }
+  35% { opacity: 1; transform: scale(1.06) rotate(0deg); }
+  100% { opacity: 0; transform: scale(1.25) rotate(12deg); }
+}
+.animate-reinforce-sigil {
+  animation: reinforceSigil 1050ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-subtle-pop,
+  .animate-trapdoor-pit,
+  .animate-trapdoor-left,
+  .animate-trapdoor-right,
+  .animate-piece-fall,
+  .animate-stasis-snap,
+  .animate-warp-vortex,
+  .animate-warp-vanish,
+  .animate-warp-arrive,
+  .animate-shatter-burst,
+  .animate-tempo-wave,
+  .animate-tempo-chevrons,
+  .animate-aegis-lock,
+  .animate-ascend-beam,
+  .animate-reinforce-sigil {
+    animation: none;
+  }
+}
