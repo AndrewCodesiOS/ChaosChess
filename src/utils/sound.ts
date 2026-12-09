@@ -142,6 +142,25 @@ class ChessSoundEngine {
     });
   }
 
+  public playTilePlace(stepIndex: number): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Crisp stone-snap + subtle rising harmonic chime as the Game Master places each tile
+    const baseFreq = 280 + (stepIndex % 8) * 32;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(baseFreq * 1.35, now);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq, now + 0.08);
+    gain.gain.setValueAtTime(0.09, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  }
+
   public playGameOver(): void {
     const ctx = this.getContext();
     if (!ctx) return;

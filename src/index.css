@@ -184,6 +184,30 @@
   animation: reinforceSigil 1050ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* 9. Game Master Hand Tile-Dealing Intro */
+@keyframes tileStampRipple {
+  0% { opacity: 0.95; transform: scale(0.35); }
+  100% { opacity: 0; transform: scale(1.55); }
+}
+@keyframes tilePopIn {
+  0% { opacity: 0; transform: scale(0.35) rotate(-18deg); }
+  65% { opacity: 1; transform: scale(1.12) rotate(3deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+@keyframes masterHandIdle {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+.animate-tile-stamp {
+  animation: tileStampRipple 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.animate-tile-pop-in {
+  animation: tilePopIn 320ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.animate-master-hand-idle {
+  animation: masterHandIdle 2.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-subtle-pop,
   .animate-trapdoor-pit,
@@ -199,7 +223,10 @@
   .animate-tempo-chevrons,
   .animate-aegis-lock,
   .animate-ascend-beam,
-  .animate-reinforce-sigil {
+  .animate-reinforce-sigil,
+  .animate-tile-stamp,
+  .animate-tile-pop-in,
+  .animate-master-hand-idle {
     animation: none;
   }
 }

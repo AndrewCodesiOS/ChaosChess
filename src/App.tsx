@@ -62,6 +62,7 @@ import {
   type P2PConnectionStatus,
   type P2PMessage,
 } from './utils/webrtcP2P';
+import { BotEmblem } from './components/BotEmblem';
 import { BotsView } from './components/BotsView';
 import { ChessBoard } from './components/ChessBoard';
 import { ChessPiece } from './components/ChessPiece';
@@ -185,6 +186,18 @@ export default function App() {
 
   const [activeReveal, setActiveReveal] = useState<TriggeredTileEvent | null>(null);
   const [activeAnimation, setActiveAnimation] = useState<TriggeredTileEvent | null>(null);
+  const [dealingState, setDealingState] = useState<{
+    active: boolean;
+    placedCount: number;
+    activeIndex: number;
+    isStamping: boolean;
+  }>({
+    active: false,
+    placedCount: 0,
+    activeIndex: -1,
+    isStamping: false,
+  });
+  const dealTimersRef = useRef<number[]>([]);
   const [statusHint, setStatusHint] = useState<string | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
   const [pgnCopied, setPgnCopied] = useState(false);
@@ -302,6 +315,27 @@ export default function App() {
     const t = window.setTimeout(() => setActiveAnimation(null), 1220);
     return () => window.clearTimeout(t);
   }, [activeAnimation]);
+
+  const clearDealTimers = useCallback(() => {
+    for (const id of dealTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    dealTimersRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    return () => clearDealTimers();
+  }, [clearDealTimers]);
+
+  const skipDealingIntro = useCallback(() => {
+    clearDealTimers();
+    setDealingState((prev) => ({
+      active: false,
+      placedCount: Math.max(prev.placedCount, timeline[0]?.traps.length ?? 0),
+      activeIndex: timeline[0]?.traps.length ?? 0,
+      isStamping: false,
+    }));
+  }, [clearDealTimers, timeline]);
 
   /**
    * Executes a move cleanly on an explicit snapshot, applying Aegis Ward
@@ -585,27 +619,119 @@ export default function App() {
   );
 
   // Start / reset a match with a given MatchConfig
-  const startMatch = useCallback((nextCfg: MatchConfig) => {
-    const initialTraps = nextCfg.cardsEnabled
-      ? generateBoardTraps(nextCfg.seed, nextCfg.enabledCardIds, nextCfg.cardCount)
-      : [];
+  const startMatch = useCallback(
+    (nextCfg: MatchConfig) => {
+      clearDealTimers();
 
-    setConfig(nextCfg);
-    setTimeline([makeInitialSnapshot(initialTraps)]);
-    setViewPly(0);
-    setActiveReveal(null);
-    setActiveAnimation(null);
-    setResignedBy(null);
-    setShowGameOverModal(false);
-    setBotThinking(false);
-    setGameState('PLAYING');
-    setOrientation(nextCfg.mode === 'local' ? 'w' : nextCfg.playerColor);
-    setActiveTab('play');
+      const initialTraps = nextCfg.cardsEnabled
+        ? generateBoardTraps(nextCfg.seed, nextCfg.enabledCardIds, nextCfg.cardCount)
+        : [];
 
-    if (nextCfg.mode !== 'link' && window.location.hash.includes('duel=')) {
-      window.history.replaceState(null, '', window.location.pathname);
-    }
-  }, []);
+      setConfig(nextCfg);
+      setTimeline([makeInitialSnapshot(initialTraps)]);
+      setViewPly(0);
+      setActiveReveal(null);
+      setActiveAnimation(null);
+      setResignedBy(null);
+      setShowGameOverModal(false);
+      setBotThinking(false);
+      setGameState('PLAYING');
+      setOrientation(nextCfg.mode === 'local' ? 'w' : nextCfg.playerColor);
+      setActiveTab('play');
+
+      if (nextCfg.mode !== 'link' && window.location.hash.includes('duel=')) {
+        window.history.replaceState(null, '', window.location.pathname);
+      }
+
+      // Run Game Master floating-hand tile-placement choreography before Tile Effects matches
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+      if (nextCfg.cardsEnabled && initialTraps.length > 0 && !prefersReducedMotion) {
+        const count = initialTraps.length;
+        const stepMs = count <= 4 ? 320 : 250;
+
+        setDealingState({
+          active: true,
+          placedCount: 0,
+          activeIndex: -1,
+          isStamping: false,
+        });
+
+        for (let i = 0; i < count; i++) {
+          const moveAt = 70 + i * stepMs;
+          const stampAt = moveAt + 135;
+          const liftAt = stampAt + 100;
+
+          dealTimersRef.current.push(
+            window.setTimeout(() => {
+              setDealingState((prev) => ({
+                ...prev,
+                active: true,
+                activeIndex: i,
+                isStamping: false,
+              }));
+            }, moveAt)
+          );
+
+          dealTimersRef.current.push(
+            window.setTimeout(() => {
+              soundEngine.playTilePlace(i);
+              setDealingState({
+                active: true,
+                placedCount: i + 1,
+                activeIndex: i,
+                isStamping: true,
+              });
+            }, stampAt)
+          );
+
+          dealTimersRef.current.push(
+            window.setTimeout(() => {
+              setDealingState((prev) => ({
+                ...prev,
+                isStamping: false,
+              }));
+            }, liftAt)
+          );
+        }
+
+        const exitAt = 70 + count * stepMs + 70;
+        const doneAt = exitAt + 240;
+
+        dealTimersRef.current.push(
+          window.setTimeout(() => {
+            setDealingState({
+              active: true,
+              placedCount: count,
+              activeIndex: count,
+              isStamping: false,
+            });
+          }, exitAt)
+        );
+
+        dealTimersRef.current.push(
+          window.setTimeout(() => {
+            setDealingState({
+              active: false,
+              placedCount: count,
+              activeIndex: count,
+              isStamping: false,
+            });
+          }, doneAt)
+        );
+      } else {
+        setDealingState({
+          active: false,
+          placedCount: initialTraps.length,
+          activeIndex: initialTraps.length,
+          isStamping: false,
+        });
+      }
+    },
+    [clearDealTimers]
+  );
 
   // Load incoming #duel=... hash on initial boot and build complete scrubbable timeline
   useEffect(() => {
@@ -807,9 +933,9 @@ export default function App() {
     }
   }, [p2pStatus, startMatch]);
 
-  // Bot turn runner (operates on liveSnap)
+  // Bot turn runner (operates on liveSnap; waits politely until Game Master finishes placing tiles)
   useEffect(() => {
-    if (gameState !== 'PLAYING' || config.mode !== 'bot') return;
+    if (gameState !== 'PLAYING' || config.mode !== 'bot' || dealingState.active) return;
     if (currentTurn === config.playerColor) return;
 
     let cancelled = false;
@@ -842,6 +968,7 @@ export default function App() {
     config.mode,
     config.playerColor,
     currentTurn,
+    dealingState.active,
     gameState,
     liveSnap.fen,
     liveSnap.moves,
@@ -849,7 +976,9 @@ export default function App() {
   ]);
 
   const canInteract = useMemo(() => {
-    if (gameState !== 'PLAYING' || botThinking || isReviewingHistory) return false;
+    if (gameState !== 'PLAYING' || botThinking || isReviewingHistory || dealingState.active) {
+      return false;
+    }
     if (config.mode === 'bot') return currentTurn === config.playerColor;
     if (config.mode === 'p2p') return p2pStatus === 'connected' && currentTurn === p2pMyColor;
     return true;
@@ -858,6 +987,7 @@ export default function App() {
     config.mode,
     config.playerColor,
     currentTurn,
+    dealingState.active,
     gameState,
     isReviewingHistory,
     p2pMyColor,
@@ -1034,22 +1164,30 @@ export default function App() {
     const adv = side === 'w' ? material.whiteAdvantage : -material.whiteAdvantage;
     const isTurn = !isReviewingHistory && gameState === 'PLAYING' && currentTurn === side;
 
+    const isBotSide = config.mode === 'bot' && side !== config.playerColor;
+
     return (
       <div className="@container flex items-center justify-between gap-2 py-1 px-0.5 min-w-0">
         <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
           <div
             className={`w-6 h-6 @[360px]:w-7 @[360px]:h-7 rounded-md flex items-center justify-center border shrink-0 transition-colors ${
-              side === 'w'
-                ? 'bg-white border-slate-300 text-slate-900'
-                : 'bg-[#151921] border-slate-700 text-slate-100'
+              isBotSide && activeBot.id === 'master-2100'
+                ? 'bg-slate-900 border-slate-600'
+                : side === 'w'
+                  ? 'bg-white border-slate-300 text-slate-900'
+                  : 'bg-[#151921] border-slate-700 text-slate-100'
             } ${isTurn ? 'ring-2 ring-[#0F766E] dark:ring-teal-400' : ''}`}
           >
-            <ChessPiece
-              type="k"
-              color={side}
-              styleId={pieceStyle}
-              className="w-4 h-4 @[360px]:w-5 @[360px]:h-5"
-            />
+            {isBotSide ? (
+              <BotEmblem botId={activeBot.id} className="w-4 h-4 @[360px]:w-5 @[360px]:h-5" />
+            ) : (
+              <ChessPiece
+                type="k"
+                color={side}
+                styleId={pieceStyle}
+                className="w-4 h-4 @[360px]:w-5 @[360px]:h-5"
+              />
+            )}
           </div>
           <div className="min-w-0 flex items-center gap-1.5 @[360px]:gap-2 flex-nowrap overflow-hidden">
             <span className="text-xs @[360px]:text-sm font-semibold text-slate-900 dark:text-slate-100 truncate shrink-0">
@@ -1277,12 +1415,26 @@ export default function App() {
                     isReviewingHistory={isReviewingHistory}
                     lastMove={viewedSnap.lastMove}
                     showLastMoveArrow={showArrow}
-                    traps={viewedSnap.traps}
+                    traps={
+                      dealingState.active
+                        ? viewedSnap.traps.slice(0, dealingState.placedCount)
+                        : viewedSnap.traps
+                    }
                     cardsEnabled={config.cardsEnabled}
                     cardVisibility={config.cardVisibility}
                     stasisLock={viewedSnap.stasisLock}
                     wards={viewedSnap.wards}
                     activeAnimation={isReviewingHistory ? null : activeAnimation}
+                    dealingOverlay={
+                      dealingState.active && !isReviewingHistory
+                        ? {
+                            tiles: viewedSnap.traps,
+                            activeIndex: dealingState.activeIndex,
+                            isStamping: dealingState.isStamping,
+                            onSkip: skipDealingIntro,
+                          }
+                        : null
+                    }
                     onAttemptMove={(from, to, promo) => commitMove(from, to, promo)}
                     onStatusHint={setStatusHint}
                   />

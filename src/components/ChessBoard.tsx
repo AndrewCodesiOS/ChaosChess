@@ -12,6 +12,7 @@ import type {
 } from '../types/chess';
 import { TILE_EFFECTS } from '../engine/traps';
 import { ChessPiece } from './ChessPiece';
+import { GameMasterDealerOverlay } from './GameMasterHand';
 import { TileArtwork } from './TileArtwork';
 import { TileEffectAnimation } from './TileEffectAnimation';
 
@@ -39,6 +40,12 @@ interface ChessBoardProps {
   stasisLock: StasisLock | null;
   wards: WardShield[];
   activeAnimation?: TriggeredTileEvent | null;
+  dealingOverlay?: {
+    tiles: BoardTrap[];
+    activeIndex: number;
+    isStamping: boolean;
+    onSkip: () => void;
+  } | null;
   onAttemptMove: (from: Square, to: Square, promotion?: PieceSymbol) => boolean;
   onStatusHint?: (msg: string) => void;
 }
@@ -69,6 +76,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   stasisLock,
   wards,
   activeAnimation = null,
+  dealingOverlay = null,
   onAttemptMove,
   onStatusHint,
 }) => {
@@ -293,7 +301,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                 {/* Mystery / Revealed Tile Effect marker */}
                 {trap && (
                   <span
-                    className="absolute inset-1.5 rounded-md pointer-events-none flex items-center justify-center border border-dashed transition-opacity"
+                    className="absolute inset-1.5 rounded-md pointer-events-none flex items-center justify-center border border-dashed transition-opacity animate-tile-pop-in"
                     style={{
                       borderColor:
                         cardVisibility === 'revealed'
@@ -434,6 +442,17 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             markerEnd="url(#last-move-arrowhead)"
           />
         </svg>
+      )}
+
+      {/* Game Master Floating-Hand Tile-Placement Intro Overlay */}
+      {dealingOverlay && dealingOverlay.tiles.length > 0 && (
+        <GameMasterDealerOverlay
+          tiles={dealingOverlay.tiles}
+          orientation={orientation}
+          activeIndex={dealingOverlay.activeIndex}
+          isStamping={dealingOverlay.isStamping}
+          onSkip={dealingOverlay.onSkip}
+        />
       )}
 
       {/* Inline Pawn Promotion Picker */}
