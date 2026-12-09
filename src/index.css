@@ -43,49 +43,52 @@
    Tile Effect Board Animations (100% GPU-composited)
    ========================================================= */
 
-/* 1. False Floor: trapdoor swings open + piece falls into abyss */
+/* 1. False Floor: warning rim -> trapdoor swings wide open -> piece teeters & falls into abyss */
 @keyframes trapdoorPit {
-  0% { opacity: 0; transform: scale(0.35); }
-  20% { opacity: 1; transform: scale(1); }
-  78% { opacity: 1; transform: scale(1); }
-  100% { opacity: 0; transform: scale(0.9); }
+  0% { opacity: 0; transform: scale(0.45); }
+  14% { opacity: 1; transform: scale(1); }
+  84% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(0.92); }
 }
 
 @keyframes trapdoorLeft {
-  0% { transform: scaleX(1); opacity: 0.9; }
-  24% { transform: scaleX(0.18) skewY(12deg); opacity: 0.85; }
-  78% { transform: scaleX(0.18) skewY(12deg); opacity: 0.65; }
+  0% { transform: scaleX(1); opacity: 0.94; }
+  14% { transform: scaleX(0.96); opacity: 0.96; }
+  32% { transform: scaleX(0.14) skewY(14deg); opacity: 0.9; }
+  82% { transform: scaleX(0.14) skewY(14deg); opacity: 0.7; }
   100% { transform: scaleX(1); opacity: 0; }
 }
 
 @keyframes trapdoorRight {
-  0% { transform: scaleX(1); opacity: 0.9; }
-  24% { transform: scaleX(0.18) skewY(-12deg); opacity: 0.85; }
-  78% { transform: scaleX(0.18) skewY(-12deg); opacity: 0.65; }
+  0% { transform: scaleX(1); opacity: 0.94; }
+  14% { transform: scaleX(0.96); opacity: 0.96; }
+  32% { transform: scaleX(0.14) skewY(-14deg); opacity: 0.9; }
+  82% { transform: scaleX(0.14) skewY(-14deg); opacity: 0.7; }
   100% { transform: scaleX(1); opacity: 0; }
 }
 
 @keyframes pieceFallThrough {
   0% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
-  18% { opacity: 1; transform: translateY(-4%) scale(1.04) rotate(-6deg); }
-  45% { opacity: 0.95; transform: translateY(14%) scale(0.76) rotate(12deg); }
-  82% { opacity: 0.25; transform: translateY(34%) scale(0.24) rotate(26deg); }
-  100% { opacity: 0; transform: translateY(42%) scale(0.08) rotate(34deg); }
+  14% { opacity: 1; transform: translateY(-6%) scale(1.06) rotate(-7deg); }
+  26% { opacity: 1; transform: translateY(-2%) scale(1.04) rotate(6deg); }
+  54% { opacity: 0.95; transform: translateY(18%) scale(0.74) rotate(16deg); }
+  84% { opacity: 0.28; transform: translateY(40%) scale(0.24) rotate(32deg); }
+  100% { opacity: 0; transform: translateY(48%) scale(0.08) rotate(40deg); }
 }
 
 .animate-trapdoor-pit {
-  animation: trapdoorPit 1150ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: trapdoorPit 1950ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 .animate-trapdoor-left {
   transform-origin: left center;
-  animation: trapdoorLeft 1150ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: trapdoorLeft 1950ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 .animate-trapdoor-right {
   transform-origin: right center;
-  animation: trapdoorRight 1150ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: trapdoorRight 1950ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 .animate-piece-fall {
-  animation: pieceFallThrough 1050ms cubic-bezier(0.55, 0.05, 0.67, 0.19) forwards;
+  animation: pieceFallThrough 1900ms cubic-bezier(0.45, 0.05, 0.65, 0.2) forwards;
 }
 
 /* 2. Stasis Snare: crystalline frost lock snapping inward */
@@ -217,21 +220,21 @@
   100% { opacity: 0; transform: scale(1.18); }
 }
 @keyframes chosenCrown {
-  0% { opacity: 0; transform: translateY(16%) scale(0.65); }
-  30% { opacity: 1; transform: translateY(-4%) scale(1.08); }
-  75% { opacity: 0.95; transform: translateY(-8%) scale(1.02); }
-  100% { opacity: 0; transform: translateY(-18%) scale(1.12); }
+  0% { opacity: 0; transform: scale(0.65); }
+  30% { opacity: 1; transform: scale(1.06); }
+  75% { opacity: 0.95; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.1); }
 }
 @keyframes shadowVeil {
-  0% { opacity: 0; transform: scale(1.3) rotate(-14deg); }
+  0% { opacity: 0; transform: scale(1.24) rotate(-12deg); }
   35% { opacity: 0.92; transform: scale(0.98) rotate(0deg); }
-  100% { opacity: 0; transform: scale(0.82) rotate(12deg); }
+  100% { opacity: 0; transform: scale(0.86) rotate(10deg); }
 }
 @keyframes poisonCloud {
-  0% { opacity: 0; transform: translateY(12%) scale(0.55); }
-  32% { opacity: 0.96; transform: translateY(-2%) scale(1.08); }
-  72% { opacity: 0.85; transform: translateY(-10%) scale(1.15); }
-  100% { opacity: 0; transform: translateY(-20%) scale(1.26); }
+  0% { opacity: 0; transform: scale(0.6); }
+  32% { opacity: 0.96; transform: scale(1.06); }
+  72% { opacity: 0.88; transform: scale(1.02); }
+  100% { opacity: 0; transform: scale(1.14); }
 }
 @keyframes gmHazardReact {
   0% { opacity: 0; transform: translate(24%, -26%) scale(0.82) rotate(14deg); }
@@ -256,8 +259,233 @@
   animation: gmHazardReact 1100ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes splashEmblemIn {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes splashTitleIn {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes splashBarFill {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+.animate-splash-emblem {
+  animation: splashEmblemIn 460ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.animate-splash-title {
+  animation: splashTitleIn 460ms cubic-bezier(0.16, 1, 0.3, 1) 120ms both;
+}
+.animate-splash-sub {
+  animation: splashTitleIn 440ms cubic-bezier(0.16, 1, 0.3, 1) 220ms both;
+}
+.animate-splash-bar {
+  transform-origin: left center;
+  animation: splashBarFill 1850ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both;
+}
+
+/* =========================================================
+   Piece Kill Animations (~1.55s, GPU-composited, RNG pool)
+   ========================================================= */
+
+/* 1. Fall down then fade away */
+@keyframes killToppleFade {
+  0% { opacity: 1; transform: translate(0%, 0%) rotate(0deg) scale(1); }
+  14% { opacity: 1; transform: translate(-4%, -4%) rotate(-9deg) scale(1.03); }
+  48% { opacity: 1; transform: translate(12%, 22%) rotate(88deg) scale(0.98); }
+  58% { opacity: 1; transform: translate(13%, 17%) rotate(80deg) scale(0.98); }
+  70% { opacity: 0.94; transform: translate(14%, 22%) rotate(88deg) scale(0.97); }
+  100% { opacity: 0; transform: translate(15%, 24%) rotate(91deg) scale(0.95); }
+}
+
+@keyframes killDustPuff {
+  0%, 42% { opacity: 0; transform: scale(0.35); }
+  56% { opacity: 0.72; transform: scale(1.08); }
+  100% { opacity: 0; transform: scale(1.55); }
+}
+
+.animate-kill-topple {
+  transform-origin: 54% 85%;
+  animation: killToppleFade 1520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.animate-kill-dust {
+  animation: killDustPuff 1520ms ease-out forwards;
+}
+
+/* 2. Horizontal slice + halves falling to the ground */
+@keyframes killSlashH {
+  0% { opacity: 0; transform: scaleX(0); }
+  14% { opacity: 1; transform: scaleX(1.18); }
+  30% { opacity: 0.85; transform: scaleX(1.22); }
+  44%, 100% { opacity: 0; transform: scaleX(1.25); }
+}
+
+@keyframes killSliceHTop {
+  0%, 16% { opacity: 1; transform: translate(0%, 0%) rotate(0deg); }
+  34% { opacity: 1; transform: translate(18%, -4%) rotate(9deg); }
+  68% { opacity: 0.95; transform: translate(28%, 36%) rotate(38deg); }
+  100% { opacity: 0; transform: translate(32%, 41%) rotate(44deg); }
+}
+
+@keyframes killSliceHBottom {
+  0%, 18% { opacity: 1; transform: translate(0%, 0%) rotate(0deg); }
+  52% { opacity: 0.96; transform: translate(-12%, 14%) rotate(-22deg); }
+  72% { opacity: 0.88; transform: translate(-15%, 18%) rotate(-27deg); }
+  100% { opacity: 0; transform: translate(-18%, 21%) rotate(-31deg); }
+}
+
+.animate-kill-slash-h {
+  transform-origin: center;
+  animation: killSlashH 1550ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.animate-kill-slice-h-top {
+  transform-origin: 50% 45%;
+  animation: killSliceHTop 1550ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.animate-kill-slice-h-bottom {
+  transform-origin: 50% 84%;
+  animation: killSliceHBottom 1550ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* 3. Vertical slice + left/right halves splitting apart and falling */
+@keyframes killSlashV {
+  0% { opacity: 0; transform: scaleY(0); }
+  14% { opacity: 1; transform: scaleY(1.18); }
+  30% { opacity: 0.85; transform: scaleY(1.22); }
+  44%, 100% { opacity: 0; transform: scaleY(1.25); }
+}
+
+@keyframes killSliceVLeft {
+  0%, 16% { opacity: 1; transform: translate(0%, 0%) rotate(0deg); }
+  34% { opacity: 1; transform: translate(-14%, -3%) rotate(-12deg); }
+  68% { opacity: 0.95; transform: translate(-32%, 24%) rotate(-56deg); }
+  100% { opacity: 0; transform: translate(-36%, 29%) rotate(-64deg); }
+}
+
+@keyframes killSliceVRight {
+  0%, 16% { opacity: 1; transform: translate(0%, 0%) rotate(0deg); }
+  34% { opacity: 1; transform: translate(14%, -3%) rotate(12deg); }
+  68% { opacity: 0.95; transform: translate(32%, 24%) rotate(56deg); }
+  100% { opacity: 0; transform: translate(36%, 29%) rotate(64deg); }
+}
+
+.animate-kill-slash-v {
+  transform-origin: center;
+  animation: killSlashV 1550ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.animate-kill-slice-v-left {
+  transform-origin: 36% 80%;
+  animation: killSliceVLeft 1550ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.animate-kill-slice-v-right {
+  transform-origin: 64% 80%;
+  animation: killSliceVRight 1550ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* 4. Explode: pressure swell + shockwave blast + flying debris */
+@keyframes killExplodePiece {
+  0% { opacity: 1; transform: scale(1); filter: brightness(1); }
+  20% { opacity: 1; transform: scale(1.18); filter: brightness(1.85); }
+  38% { opacity: 0; transform: scale(1.48); filter: brightness(2.4); }
+  100% { opacity: 0; transform: scale(1.5); }
+}
+
+@keyframes killExplodeCore {
+  0%, 12% { opacity: 0; transform: scale(0.2); }
+  26% { opacity: 0.95; transform: scale(1.05); }
+  58% { opacity: 0.5; transform: scale(1.32); }
+  100% { opacity: 0; transform: scale(1.55); }
+}
+
+@keyframes killExplodeRing {
+  0%, 16% { opacity: 0; transform: scale(0.25); }
+  32% { opacity: 0.9; transform: scale(0.95); }
+  100% { opacity: 0; transform: scale(1.75); }
+}
+
+@keyframes killExplodeDebris {
+  0%, 16% { opacity: 0; transform: translate(0, 0) scale(0.5) rotate(0deg); }
+  28% { opacity: 1; transform: translate(calc(var(--dx) * 0.45), calc(var(--dy) * 0.45)) scale(1.05) rotate(calc(var(--rot) * 0.4)); }
+  72% { opacity: 0.85; transform: translate(var(--dx), calc(var(--dy) + 12%)) scale(0.8) rotate(var(--rot)); }
+  100% { opacity: 0; transform: translate(calc(var(--dx) * 1.15), calc(var(--dy) + 26%)) scale(0.35) rotate(calc(var(--rot) * 1.3)); }
+}
+
+.animate-kill-explode-piece {
+  animation: killExplodePiece 1500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.animate-kill-explode-core {
+  animation: killExplodeCore 1500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.animate-kill-explode-ring {
+  animation: killExplodeRing 1500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.animate-kill-debris {
+  animation: killExplodeDebris 1500ms cubic-bezier(0.2, 0.85, 0.3, 1) forwards;
+}
+
+/* 5. Shatter like glass: crack flash + 5 interlocking piece shards tumbling down */
+@keyframes killGlassCracks {
+  0% { opacity: 0; transform: scale(0.88); }
+  14% { opacity: 1; transform: scale(1.04); }
+  30% { opacity: 0.8; transform: scale(1.08); }
+  45%, 100% { opacity: 0; transform: scale(1.12); }
+}
+
+@keyframes killGlassShard {
+  0%, 15% { opacity: 1; transform: translate(0, 0) rotate(0deg) scale(1); }
+  32% { opacity: 1; transform: translate(var(--sx), var(--sy)) rotate(calc(var(--srot) * 0.45)) scale(0.98); }
+  74% { opacity: 0.9; transform: translate(calc(var(--sx) * 1.45), calc(var(--sy) + 42%)) rotate(var(--srot)) scale(0.9); }
+  100% { opacity: 0; transform: translate(calc(var(--sx) * 1.6), calc(var(--sy) + 58%)) rotate(calc(var(--srot) * 1.2)) scale(0.82); }
+}
+
+.animate-kill-glass-cracks {
+  animation: killGlassCracks 1550ms ease-out forwards;
+}
+.animate-kill-glass-shard {
+  transform-origin: center;
+  animation: killGlassShard 1550ms cubic-bezier(0.25, 0.85, 0.35, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-subtle-pop,
+  .animate-splash-emblem,
+  .animate-splash-title,
+  .animate-splash-sub,
+  .animate-splash-bar,
+  .animate-kill-topple,
+  .animate-kill-dust,
+  .animate-kill-slash-h,
+  .animate-kill-slice-h-top,
+  .animate-kill-slice-h-bottom,
+  .animate-kill-slash-v,
+  .animate-kill-slice-v-left,
+  .animate-kill-slice-v-right,
+  .animate-kill-explode-piece,
+  .animate-kill-explode-core,
+  .animate-kill-explode-ring,
+  .animate-kill-debris,
+  .animate-kill-glass-cracks,
+  .animate-kill-glass-shard,
   .animate-trapdoor-pit,
   .animate-trapdoor-left,
   .animate-trapdoor-right,

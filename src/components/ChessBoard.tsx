@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import type { Chess, Color, PieceSymbol, Square } from 'chess.js';
-import { Crown, EyeOff, Heart, Lock, Skull } from 'lucide-react';
+import { EyeOff, Heart, Lock } from 'lucide-react';
 import type {
   BoardTheme,
   BoardTrap,
@@ -8,6 +8,7 @@ import type {
   ChaosLegalMove,
   ChosenOneBuff,
   LineBarrier,
+  PieceKillEvent,
   PieceStyleId,
   PoisonCurse,
   ShadowCloak,
@@ -18,6 +19,7 @@ import type {
 import { getChaosLegalMoves, isSquareBlockedByBarrier, TILE_EFFECTS } from '../engine/traps';
 import { ChessPiece } from './ChessPiece';
 import { GameMasterDealerOverlay, GameMasterReactionOverlay } from './GameMasterHand';
+import { PieceKillAnimation } from './PieceKillAnimation';
 import { TileArtwork } from './TileArtwork';
 import { TileEffectAnimation } from './TileEffectAnimation';
 
@@ -57,6 +59,7 @@ interface ChessBoardProps {
   chosenOne?: ChosenOneBuff | null;
   poisonedPieces?: PoisonCurse[];
   activeAnimation?: TriggeredTileEvent | null;
+  activeKills?: PieceKillEvent[];
   gmReactionId?: string | null;
   dealingOverlay?: {
     tiles: BoardTrap[];
@@ -97,6 +100,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   chosenOne = null,
   poisonedPieces = [],
   activeAnimation = null,
+  activeKills = [],
   gmReactionId = null,
   dealingOverlay = null,
   onAttemptMove,
@@ -534,66 +538,128 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   />
                 )}
 
-                {/* Extra Life Shield ring */}
+                {/* Extra Life Shield ring (centered under piece) */}
                 {wardColor && piece && (
                   <span
-                    className="absolute inset-1 rounded-lg border-2 border-teal-400/90 pointer-events-none z-10 flex items-start justify-end p-0.5"
+                    className="absolute inset-0 pointer-events-none z-[5]"
                     title="Extra Life (absorbs next enemy capture or Tile Hazard)"
                   >
-                    <Heart className="w-3 h-3 text-teal-600 dark:text-teal-300 fill-teal-500/35" />
-                  </span>
-                )}
-
-                {/* Chosen One Queen-Power Crown ring */}
-                {chosenHere && piece && (
-                  <span
-                    className="absolute inset-1 rounded-lg border-2 border-amber-400/95 bg-amber-400/12 pointer-events-none z-10 flex items-start justify-start p-0.5"
-                    title="Chosen One (moves like a Queen this turn)"
-                  >
-                    <Crown className="w-3 h-3 text-amber-600 dark:text-amber-300 fill-amber-400/35" />
-                  </span>
-                )}
-
-                {/* Shadow Cloak Untargetable ring */}
-                {cloakedHere && piece && (
-                  <span
-                    className="absolute inset-1 rounded-lg border-2 border-dashed border-indigo-400/90 bg-indigo-500/12 pointer-events-none z-10 flex items-end justify-start p-0.5"
-                    title="Shadow Cloak (cannot be captured this turn)"
-                  >
-                    <EyeOff className="w-3 h-3 text-indigo-600 dark:text-indigo-300" />
-                  </span>
-                )}
-
-                {/* Poison 3-turn countdown ring + badge */}
-                {poisonHere && piece && (
-                  <span
-                    className={`absolute inset-1 rounded-lg border-2 pointer-events-none z-10 flex items-end justify-end p-0.5 ${
-                      poisonHere.turnsRemaining <= 1
-                        ? 'border-rose-500/90 bg-rose-500/12'
-                        : 'border-lime-500/90 bg-lime-500/10'
-                    }`}
-                    title={`Poisoned — perishes in ${poisonHere.turnsRemaining} ${poisonHere.turnsRemaining === 1 ? 'turn' : 'turns'}`}
-                  >
-                    <span
-                      className={`inline-flex items-center gap-0.5 rounded px-1 py-0.2 font-mono text-[9px] font-bold leading-tight shadow-sm ${
-                        poisonHere.turnsRemaining <= 1
-                          ? 'bg-rose-600 text-white'
-                          : 'bg-lime-600 text-slate-950'
-                      }`}
-                    >
-                      <Skull className="w-2.5 h-2.5" />
-                      {poisonHere.turnsRemaining}
+                    <svg viewBox="0 0 100 100" className="w-full h-full" fill="none" aria-hidden="true">
+                      <circle
+                        cx="50"
+                        cy="50"
+                        r="42"
+                        fill="#14B8A6"
+                        fillOpacity="0.12"
+                        stroke="#2DD4BF"
+                        strokeWidth="5"
+                      />
+                    </svg>
+                    <span className="absolute top-0.5 right-0.5">
+                      <Heart className="w-3 h-3 text-teal-600 dark:text-teal-300 fill-teal-500/45 drop-shadow-sm" />
                     </span>
                   </span>
                 )}
 
-                {/* Stasis Snare Frozen ring */}
+                {/* Chosen One Queen-Power Golden Aura Circle (dead-center under piece) */}
+                {chosenHere && piece && (
+                  <span
+                    className="absolute inset-0 pointer-events-none z-[5]"
+                    title="Chosen One (moves like a Queen this turn)"
+                  >
+                    <svg viewBox="0 0 100 100" className="w-full h-full" fill="none" aria-hidden="true">
+                      <circle
+                        cx="50"
+                        cy="50"
+                        r="42"
+                        fill="#FACC15"
+                        fillOpacity="0.18"
+                        stroke="#F59E0B"
+                        strokeWidth="5.5"
+                      />
+                      <circle
+                        cx="50"
+                        cy="50"
+                        r="35"
+                        stroke="#FDE047"
+                        strokeWidth="2"
+                        strokeOpacity="0.7"
+                      />
+                    </svg>
+                  </span>
+                )}
+
+                {/* Shadow Cloak Untargetable ring (dead-center under piece) */}
+                {cloakedHere && piece && (
+                  <span
+                    className="absolute inset-0 pointer-events-none z-[5]"
+                    title="Shadow Cloak (cannot be captured this turn)"
+                  >
+                    <svg viewBox="0 0 100 100" className="w-full h-full" fill="none" aria-hidden="true">
+                      <circle
+                        cx="50"
+                        cy="50"
+                        r="42"
+                        fill="#4F46E5"
+                        fillOpacity="0.16"
+                        stroke="#818CF8"
+                        strokeWidth="5"
+                      />
+                    </svg>
+                    <span className="absolute bottom-0.5 left-0.5">
+                      <EyeOff className="w-3 h-3 text-indigo-600 dark:text-indigo-300 drop-shadow-sm" />
+                    </span>
+                  </span>
+                )}
+
+                {/* Poison 3-section green ring under piece (lit green sections = turns left: 3, 2, or 1) */}
+                {poisonHere && piece && (
+                  <span
+                    className="absolute inset-0 pointer-events-none z-[6]"
+                    title={`Poisoned — ${poisonHere.turnsRemaining} ${poisonHere.turnsRemaining === 1 ? 'turn' : 'turns'} left`}
+                  >
+                    <svg viewBox="0 0 100 100" className="w-full h-full" fill="none" aria-hidden="true">
+                      <circle cx="50" cy="50" r="41" fill="#65A30D" fillOpacity="0.14" />
+                      {[-80, 40, 160].map((angle, idx) => {
+                        const isLit = idx < poisonHere.turnsRemaining;
+                        return (
+                          <circle
+                            key={angle}
+                            cx="50"
+                            cy="50"
+                            r="41"
+                            stroke={isLit ? '#84CC16' : 'rgba(15, 23, 42, 0.24)'}
+                            strokeWidth="6.5"
+                            strokeLinecap="round"
+                            strokeDasharray="68 190"
+                            transform={`rotate(${angle} 50 50)`}
+                          />
+                        );
+                      })}
+                    </svg>
+                  </span>
+                )}
+
+                {/* Stasis Snare Frozen ring (dead-center under piece) */}
                 {lockedHere && piece && (
                   <span
-                    className="absolute inset-1 rounded-lg border-2 border-sky-400/90 bg-sky-400/15 pointer-events-none z-20 flex items-start justify-end p-0.5"
+                    className="absolute inset-0 pointer-events-none z-[7]"
                     title="Frozen by Stasis Snare for 1 turn"
                   >
-                    <Lock className="w-3 h-3 text-sky-600 dark:text-sky-200" />
+                    <svg viewBox="0 0 100 100" className="w-full h-full" fill="none" aria-hidden="true">
+                      <circle
+                        cx="50"
+                        cy="50"
+                        r="42"
+                        fill="#38BDF8"
+                        fillOpacity="0.18"
+                        stroke="#38BDF8"
+                        strokeWidth="5"
+                      />
+                    </svg>
+                    <span className="absolute top-0.5 right-0.5">
+                      <Lock className="w-3 h-3 text-sky-600 dark:text-sky-200 drop-shadow-sm" />
+                    </span>
                   </span>
                 )}
 
@@ -632,6 +698,19 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                     pieceStyle={pieceStyle}
                   />
                 )}
+
+                {/* Active RNG Piece Kill Animations (Captures, False Floor, Poison) */}
+                {activeKills
+                  .filter((k) => k.square === sq)
+                  .map((kill) => (
+                    <PieceKillAnimation
+                      key={kill.id}
+                      piece={kill.piece}
+                      color={kill.color}
+                      pieceStyle={pieceStyle}
+                      style={kill.style}
+                    />
+                  ))}
               </button>
             );
           })
@@ -651,15 +730,11 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
         </div>
       )}
 
-      {/* Persistent Line Barrier Energy Wall Overlay */}
+      {/* Persistent Line Barrier Energy Wall Overlay (clean luminous lane, zero harsh slashes) */}
       {lineBarrier && barrierOverlayStyle && (
         <div
-          className="absolute pointer-events-none z-15 border-2 border-teal-400/85 bg-teal-500/16"
-          style={{
-            ...barrierOverlayStyle,
-            backgroundImage:
-              'repeating-linear-gradient(-45deg, rgba(45,212,191,0.18) 0px, rgba(45,212,191,0.18) 6px, transparent 6px, transparent 12px)',
-          }}
+          className="absolute pointer-events-none z-15 ring-2 ring-inset ring-teal-400/85 bg-teal-400/18 shadow-[inset_0_0_16px_rgba(45,212,191,0.32)]"
+          style={barrierOverlayStyle}
           aria-hidden="true"
         />
       )}

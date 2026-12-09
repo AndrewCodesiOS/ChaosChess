@@ -131,6 +131,21 @@ export interface TriggeredTileEvent {
 
 export type TriggeredCardEvent = TriggeredTileEvent;
 
+export type PieceKillStyle =
+  | 'topple_fade'
+  | 'slice_horizontal'
+  | 'slice_vertical'
+  | 'explode'
+  | 'shatter_glass';
+
+export interface PieceKillEvent {
+  id: string;
+  square: Square;
+  piece: PieceSymbol;
+  color: Color;
+  style: PieceKillStyle;
+}
+
 export interface BotProfile {
   id: string;
   name: string;
@@ -159,6 +174,17 @@ export interface MatchConfig {
   seed: string;
 }
 
+export interface MatchSetup {
+  botId: string;
+  playerColor: Color;
+  timeControl: TimeControlId;
+  cardsEnabled: boolean;
+  cardVisibility: TileVisibility;
+  cardCount: number;
+  midMatchDrops: boolean;
+  enabledCardIds: TileEffectId[];
+}
+
 export interface BoardTheme {
   id: BoardThemeId;
   name: string;
@@ -182,3 +208,42 @@ export interface MoveRecord {
   cardTriggered?: TileEffectId;
   wardBroken?: boolean;
 }
+
+export interface Snapshot {
+  fen: string;
+  traps: BoardTrap[];
+  stasisLock: StasisLock | null;
+  wards: WardShield[];
+  lineBarrier: LineBarrier | null;
+  shadowCloak: ShadowCloak | null;
+  chosenOne: ChosenOneBuff | null;
+  poisonedPieces: PoisonCurse[];
+  lastMove: { from: Square; to: Square } | null;
+  moves: MoveRecord[];
+  uciTokens: string[];
+  events: TriggeredTileEvent[];
+}
+
+export type SavedGameOutcome = 'win' | 'loss' | 'draw' | 'finished';
+
+export interface SavedGameRecord {
+  id: string;
+  playedAt: number;
+  mode: GameMode;
+  botId?: string;
+  opponentName: string;
+  opponentSub?: string;
+  playerColor: Color;
+  outcome: SavedGameOutcome;
+  resultLabel: string;
+  moveCount: number;
+  tilesTriggered: number;
+  cardsEnabled: boolean;
+  cardCount: number;
+  cardVisibility: TileVisibility;
+  timeControl: TimeControlId;
+  pgn: string;
+  config: MatchConfig;
+  timeline: Snapshot[];
+}
+

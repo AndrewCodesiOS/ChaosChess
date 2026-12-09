@@ -11,6 +11,10 @@ export interface PlayerStats {
   currentStreak: number;
   bestStreak: number;
   tilesTriggered: number;
+  classicWins: number;
+  chaosWins: number;
+  totalMovesPlayed: number;
+  piecesCaptured: number;
   defeatedBots: Record<string, BotWinRecord>;
 }
 
@@ -24,6 +28,10 @@ const EMPTY_STATS: PlayerStats = {
   currentStreak: 0,
   bestStreak: 0,
   tilesTriggered: 0,
+  classicWins: 0,
+  chaosWins: 0,
+  totalMovesPlayed: 0,
+  piecesCaptured: 0,
   defeatedBots: {},
 };
 
@@ -40,6 +48,10 @@ export function loadPlayerStats(): PlayerStats {
       currentStreak: Number(parsed.currentStreak) || 0,
       bestStreak: Number(parsed.bestStreak) || 0,
       tilesTriggered: Number(parsed.tilesTriggered) || 0,
+      classicWins: Number(parsed.classicWins) || 0,
+      chaosWins: Number(parsed.chaosWins) || 0,
+      totalMovesPlayed: Number(parsed.totalMovesPlayed) || 0,
+      piecesCaptured: Number(parsed.piecesCaptured) || 0,
       defeatedBots:
         parsed.defeatedBots && typeof parsed.defeatedBots === 'object' ? parsed.defeatedBots : {},
     };
@@ -56,12 +68,20 @@ export function savePlayerStats(stats: PlayerStats): void {
   }
 }
 
+export function resetPlayerStats(): PlayerStats {
+  const fresh: PlayerStats = { ...EMPTY_STATS, defeatedBots: {} };
+  savePlayerStats(fresh);
+  return fresh;
+}
+
 export function applyMatchResultToStats(
   prev: PlayerStats,
   params: {
     outcome: 'win' | 'loss' | 'draw';
     botId?: string;
     isChaos: boolean;
+    playerMoves?: number;
+    playerCaptures?: number;
   }
 ): PlayerStats {
   const nextStreak = params.outcome === 'win' ? prev.currentStreak + 1 : 0;
@@ -84,6 +104,10 @@ export function applyMatchResultToStats(
     draws: prev.draws + (params.outcome === 'draw' ? 1 : 0),
     currentStreak: nextStreak,
     bestStreak: nextBest,
+    classicWins: prev.classicWins + (params.outcome === 'win' && !params.isChaos ? 1 : 0),
+    chaosWins: prev.chaosWins + (params.outcome === 'win' && params.isChaos ? 1 : 0),
+    totalMovesPlayed: prev.totalMovesPlayed + (params.playerMoves ?? 0),
+    piecesCaptured: prev.piecesCaptured + (params.playerCaptures ?? 0),
     defeatedBots: nextDefeated,
   };
   savePlayerStats(updated);
@@ -98,3 +122,4 @@ export function applyTileTriggerToStats(prev: PlayerStats): PlayerStats {
   savePlayerStats(updated);
   return updated;
 }
+

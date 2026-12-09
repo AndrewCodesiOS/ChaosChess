@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type Color, type PieceSymbol, type Square } from 'chess.js';
 import {
+  ArrowLeftRight,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -56,27 +57,39 @@ import {
   TIME_CONTROLS,
   type BoardThemeId,
   type BoardTrap,
-  type CardVisibility,
   type ChosenOneBuff,
   type GameState,
   type LineBarrier,
   type MatchConfig,
+  type MatchSetup,
   type MoveRecord,
+  type PieceKillEvent,
   type PieceStyleId,
   type PoisonCurse,
+  type SavedGameOutcome,
+  type SavedGameRecord,
   type ShadowCloak,
+  type Snapshot,
   type StasisLock,
   type TileEffectId,
   type TimeControlId,
   type TriggeredTileEvent,
   type WardShield,
 } from './types/chess';
+import {
+  appendGameHistory,
+  buildPgnFromMoves,
+  clearGameHistory,
+  deleteGameHistoryEntry,
+  loadGameHistory,
+} from './utils/history';
 import { decodeDuelFromHash, encodeDuelLink } from './utils/linkDuel';
 import { soundEngine } from './utils/sound';
 import {
   applyMatchResultToStats,
   applyTileTriggerToStats,
   loadPlayerStats,
+  resetPlayerStats,
   type PlayerStats,
 } from './utils/stats';
 import {
@@ -89,27 +102,16 @@ import { BotsView } from './components/BotsView';
 import { ChessBoard } from './components/ChessBoard';
 import { ChessPiece } from './components/ChessPiece';
 import { EvalBar } from './components/EvalBar';
+import { FirstTimeIntro } from './components/FirstTimeIntro';
+import { HistoryView } from './components/HistoryView';
 import { MultiplayerView } from './components/MultiplayerView';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
+import { pickRandomKillStyle } from './components/PieceKillAnimation';
+import { SplashScreen } from './components/SplashScreen';
 import { TileArtwork } from './components/TileArtwork';
-import { TilesConfigView, type ChaosPreset } from './components/TilesConfigView';
+import { TilesConfigView } from './components/TilesConfigView';
 
-type NavTab = 'play' | 'bots' | 'cards' | 'multiplayer';
-
-interface Snapshot {
-  fen: string;
-  traps: BoardTrap[];
-  stasisLock: StasisLock | null;
-  wards: WardShield[];
-  lineBarrier: LineBarrier | null;
-  shadowCloak: ShadowCloak | null;
-  chosenOne: ChosenOneBuff | null;
-  poisonedPieces: PoisonCurse[];
-  lastMove: { from: Square; to: Square } | null;
-  moves: MoveRecord[];
-  uciTokens: string[];
-  events: TriggeredTileEvent[];
-}
+type NavTab = 'play' | 'bots' | 'cards' | 'multiplayer' | 'history';
 
 interface DealingState {
   active: boolean;
@@ -129,6 +131,7 @@ interface StoredPrefs {
   darkMode: boolean;
   soundOn: boolean;
   showArrow: boolean;
+  boardSide: 'left' | 'right';
   botId: string;
 }
 
@@ -143,6 +146,7 @@ function loadPrefs(): StoredPrefs {
         darkMode: parsed.darkMode !== false,
         soundOn: parsed.soundOn !== false,
         showArrow: parsed.showArrow !== false,
+        boardSide: parsed.boardSide === 'left' ? 'left' : 'right',
         botId: parsed.botId || 'club-1200',
       };
     }
@@ -155,6 +159,7 @@ function loadPrefs(): StoredPrefs {
         darkMode: true,
         soundOn: parsed.soundOn !== false,
         showArrow: parsed.showArrow !== false,
+        boardSide: 'right',
         botId: parsed.botId || 'club-1200',
       };
     }
@@ -167,8 +172,181 @@ function loadPrefs(): StoredPrefs {
     darkMode: true,
     soundOn: true,
     showArrow: true,
+    boardSide: 'right',
     botId: 'club-1200',
   };
+}
+
+const SAVED_BOT_GAME_KEY = 'chaos_chess_saved_bot_game_v1';
+const INTRO_SEEN_KEY = 'chaos_chess_intro_seen_v1';
+
+function hasSeenIntro(): boolean {
+  try {
+    return localStorage.getItem(INTRO_SEEN_KEY) === '1';
+  } catch {
+    return true;
+  }
+}
+
+function markIntroSeen() {
+  try {
+    localStorage.setItem(INTRO_SEEN_KEY, '1');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+interface SavedBotMatch {
+  v: 1;
+  savedAt: number;
+  config: MatchConfig;
+  timeline: Snapshot[];
+  clocks: { w: number; b: number } | null;
+  orientation: Color;
+}
+
+function clearSavedBotMatch() {
+  try {
+    localStorage.removeItem(SAVED_BOT_GAME_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function persistBotMatchState(state: {
+  config: MatchConfig;
+  timeline: Snapshot[];
+  clocks: { w: number; b: number } | null;
+  orientation: Color;
+  gameState: GameState;
+  isArchivedReview: boolean;
+}) {
+  if (state.isArchivedReview) return;
+  if (state.config.mode !== 'bot') return;
+  if (state.gameState !== 'PLAYING' || state.timeline.length <= 1) {
+    clearSavedBotMatch();
+    return;
+  }
+  try {
+    const payload: SavedBotMatch = {
+      v: 1,
+      savedAt: Date.now(),
+      config: state.config,
+      timeline: state.timeline,
+      clocks: state.clocks,
+      orientation: state.orientation,
+    };
+    localStorage.setItem(SAVED_BOT_GAME_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function loadSavedBotMatch(): SavedBotMatch | null {
+  try {
+    if (typeof window !== 'undefined' && decodeDuelFromHash(window.location.hash)) {
+      return null;
+    }
+    const raw = localStorage.getItem(SAVED_BOT_GAME_KEY);
+    if (!raw) return null;
+
+    const parsed = JSON.parse(raw) as Partial<SavedBotMatch>;
+    if (
+      parsed?.v !== 1 ||
+      !parsed.config ||
+      parsed.config.mode !== 'bot' ||
+      !Array.isArray(parsed.timeline) ||
+      parsed.timeline.length <= 1
+    ) {
+      clearSavedBotMatch();
+      return null;
+    }
+
+    const sanitizedTimeline: Snapshot[] = [];
+    for (const snap of parsed.timeline) {
+      if (!snap || typeof snap.fen !== 'string') {
+        clearSavedBotMatch();
+        return null;
+      }
+      sanitizedTimeline.push({
+        fen: snap.fen,
+        traps: Array.isArray(snap.traps) ? snap.traps : [],
+        stasisLock: snap.stasisLock ?? null,
+        wards: Array.isArray(snap.wards) ? snap.wards : [],
+        lineBarrier: snap.lineBarrier ?? null,
+        shadowCloak: snap.shadowCloak ?? null,
+        chosenOne: snap.chosenOne ?? null,
+        poisonedPieces: Array.isArray(snap.poisonedPieces) ? snap.poisonedPieces : [],
+        lastMove: snap.lastMove ?? null,
+        moves: Array.isArray(snap.moves) ? snap.moves : [],
+        uciTokens: Array.isArray(snap.uciTokens) ? snap.uciTokens : [],
+        events: Array.isArray(snap.events) ? snap.events : [],
+      });
+    }
+
+    const latestSnap = sanitizedTimeline[sanitizedTimeline.length - 1];
+    const checkBoard = new Chess(latestSnap.fen);
+    if (checkBoard.isGameOver()) {
+      clearSavedBotMatch();
+      return null;
+    }
+
+    const rawCfg = parsed.config;
+    const validCardIds = Array.isArray(rawCfg.enabledCardIds)
+      ? rawCfg.enabledCardIds.filter((id): id is TileEffectId => id in TILE_EFFECTS)
+      : [];
+    const timeControl: TimeControlId =
+      rawCfg.timeControl && rawCfg.timeControl in TIME_CONTROLS ? rawCfg.timeControl : 'untimed';
+    const playerColor: Color = rawCfg.playerColor === 'b' ? 'b' : 'w';
+
+    const sanitizedConfig: MatchConfig = {
+      mode: 'bot',
+      botId: typeof rawCfg.botId === 'string' && rawCfg.botId ? rawCfg.botId : 'club-1200',
+      playerColor,
+      autoFlipLocal: Boolean(rawCfg.autoFlipLocal),
+      cardsEnabled: Boolean(rawCfg.cardsEnabled),
+      cardVisibility: rawCfg.cardVisibility === 'revealed' ? 'revealed' : 'hidden',
+      enabledCardIds: validCardIds.length > 0 ? validCardIds : [...ALL_TILE_EFFECT_IDS],
+      cardCount:
+        typeof rawCfg.cardCount === 'number' && Number.isFinite(rawCfg.cardCount)
+          ? Math.max(2, Math.min(16, Math.round(rawCfg.cardCount)))
+          : 4,
+      midMatchDrops: Boolean(rawCfg.midMatchDrops),
+      timeControl,
+      seed: typeof rawCfg.seed === 'string' && rawCfg.seed ? rawCfg.seed : generateSeed(),
+    };
+
+    const tc = TIME_CONTROLS[timeControl] ?? TIME_CONTROLS.untimed;
+    let clocks: { w: number; b: number } | null = null;
+    if (tc.initialMs > 0) {
+      if (
+        parsed.clocks &&
+        typeof parsed.clocks.w === 'number' &&
+        typeof parsed.clocks.b === 'number' &&
+        parsed.clocks.w > 0 &&
+        parsed.clocks.b > 0
+      ) {
+        clocks = { w: parsed.clocks.w, b: parsed.clocks.b };
+      } else {
+        clocks = { w: tc.initialMs, b: tc.initialMs };
+      }
+    }
+
+    const orientation: Color =
+      parsed.orientation === 'w' || parsed.orientation === 'b' ? parsed.orientation : playerColor;
+
+    return {
+      v: 1,
+      savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
+      config: sanitizedConfig,
+      timeline: sanitizedTimeline,
+      clocks,
+      orientation,
+    };
+  } catch {
+    clearSavedBotMatch();
+    return null;
+  }
 }
 
 function makeInitialSnapshot(traps: BoardTrap[]): Snapshot {
@@ -198,52 +376,108 @@ function formatClock(ms: number): string {
 
 export default function App() {
   const initialPrefs = useMemo(() => loadPrefs(), []);
+  const restoredMatch = useMemo(() => loadSavedBotMatch(), []);
 
   // Navigation & visual preferences
   const [activeTab, setActiveTab] = useState<NavTab>('play');
+  const [showSplash, setShowSplash] = useState<boolean>(true);
+  const [showIntro, setShowIntro] = useState<boolean>(false);
+  const pendingFirstTimeIntroRef = useRef<boolean>(
+    !hasSeenIntro() &&
+      !restoredMatch &&
+      !(typeof window !== 'undefined' && decodeDuelFromHash(window.location.hash))
+  );
   const [darkMode, setDarkMode] = useState<boolean>(initialPrefs.darkMode);
   const [boardThemeId, setBoardThemeId] = useState<BoardThemeId>(initialPrefs.themeId);
   const [pieceStyle, setPieceStyle] = useState<PieceStyleId>(initialPrefs.pieceStyle);
   const [soundOn, setSoundOn] = useState<boolean>(initialPrefs.soundOn);
   const [showArrow, setShowArrow] = useState<boolean>(initialPrefs.showArrow);
+  const [boardSide, setBoardSide] = useState<'left' | 'right'>(initialPrefs.boardSide);
   const [showAppearance, setShowAppearance] = useState<boolean>(false);
 
-  // Personal offline stats
+  const handleSplashComplete = useCallback(() => {
+    setShowSplash(false);
+    if (pendingFirstTimeIntroRef.current) {
+      pendingFirstTimeIntroRef.current = false;
+      setShowIntro(true);
+    }
+  }, []);
+
+  const handleCloseIntro = useCallback((goToSetup: boolean) => {
+    markIntroSeen();
+    setShowIntro(false);
+    if (goToSetup) {
+      setActiveTab('bots');
+    }
+  }, []);
+
+  // Personal offline stats & saved game history
   const [stats, setStats] = useState<PlayerStats>(() => loadPlayerStats());
+  const [history, setHistory] = useState<SavedGameRecord[]>(() => loadGameHistory());
+  const [isArchivedReview, setIsArchivedReview] = useState<boolean>(false);
   const matchRecordedRef = useRef<boolean>(false);
 
-  // Match configuration
-  const [config, setConfig] = useState<MatchConfig>(() => ({
-    mode: 'bot',
-    botId: initialPrefs.botId,
-    playerColor: 'w',
-    autoFlipLocal: true,
-    cardsEnabled: false,
-    cardVisibility: 'hidden',
-    enabledCardIds: [...ALL_TILE_EFFECT_IDS],
-    cardCount: 4,
-    midMatchDrops: false,
-    timeControl: 'untimed',
-    seed: generateSeed(),
-  }));
+  // Match configuration (restored automatically if an in-progress bot match was saved)
+  const [config, setConfig] = useState<MatchConfig>(
+    () =>
+      restoredMatch?.config ?? {
+        mode: 'bot',
+        botId: initialPrefs.botId,
+        playerColor: 'w',
+        autoFlipLocal: true,
+        cardsEnabled: false,
+        cardVisibility: 'hidden',
+        enabledCardIds: [...ALL_TILE_EFFECT_IDS],
+        cardCount: 4,
+        midMatchDrops: false,
+        timeControl: 'untimed',
+        seed: generateSeed(),
+      }
+  );
+
+  // Shared pre-match draft shared between Bots & Tiles tabs so picking both before starting never interrupts an active game
+  const [setup, setSetup] = useState<MatchSetup>(() => {
+    const base = restoredMatch?.config;
+    return {
+      botId: base?.botId ?? initialPrefs.botId,
+      playerColor: base?.playerColor ?? 'w',
+      timeControl: base?.timeControl ?? 'untimed',
+      cardsEnabled: base?.cardsEnabled ?? false,
+      cardVisibility: base?.cardVisibility ?? 'hidden',
+      cardCount: base?.cardCount ?? 4,
+      midMatchDrops: base?.midMatchDrops ?? false,
+      enabledCardIds: base?.enabledCardIds ?? [...ALL_TILE_EFFECT_IDS],
+    };
+  });
+
+  const handleUpdateSetup = useCallback((patch: Partial<MatchSetup>) => {
+    setSetup((prev) => ({ ...prev, ...patch }));
+  }, []);
 
   // Complete move timeline (index 0 = starting position, last index = live game state)
-  const [timeline, setTimeline] = useState<Snapshot[]>(() => [makeInitialSnapshot([])]);
-  const [viewPly, setViewPly] = useState<number>(0);
+  const [timeline, setTimeline] = useState<Snapshot[]>(
+    () => restoredMatch?.timeline ?? [makeInitialSnapshot([])]
+  );
+  const [viewPly, setViewPly] = useState<number>(() =>
+    restoredMatch ? restoredMatch.timeline.length - 1 : 0
+  );
 
   const [gameState, setGameState] = useState<GameState>('PLAYING');
-  const [orientation, setOrientation] = useState<Color>('w');
+  const [orientation, setOrientation] = useState<Color>(() => restoredMatch?.orientation ?? 'w');
   const [resignedBy, setResignedBy] = useState<Color | null>(null);
   const [timedOutBy, setTimedOutBy] = useState<Color | null>(null);
   const [showGameOverModal, setShowGameOverModal] = useState<boolean>(false);
   const [botThinking, setBotThinking] = useState<boolean>(false);
 
   // Optional chess clocks (null when Untimed)
-  const [clocks, setClocks] = useState<{ w: number; b: number } | null>(null);
+  const [clocks, setClocks] = useState<{ w: number; b: number } | null>(
+    () => restoredMatch?.clocks ?? null
+  );
 
   const [activeReveal, setActiveReveal] = useState<TriggeredTileEvent | null>(null);
   const [expandedEffect, setExpandedEffect] = useState<boolean>(false);
   const [activeAnimation, setActiveAnimation] = useState<TriggeredTileEvent | null>(null);
+  const [activeKills, setActiveKills] = useState<PieceKillEvent[]>([]);
   const [gmReactionId, setGmReactionId] = useState<string | null>(null);
   const [dealingState, setDealingState] = useState<DealingState>({
     active: false,
@@ -255,7 +489,12 @@ export default function App() {
   });
   const dealTimersRef = useRef<number[]>([]);
   const moveListRef = useRef<HTMLDivElement | null>(null);
-  const [statusHint, setStatusHint] = useState<string | null>(null);
+  const [statusHint, setStatusHint] = useState<string | null>(() => {
+    if (!restoredMatch) return null;
+    const latestMoves = restoredMatch.timeline[restoredMatch.timeline.length - 1].moves.length;
+    const moveNum = Math.max(1, Math.ceil(latestMoves / 2));
+    return `Resumed saved match vs ${getBotById(restoredMatch.config.botId).name} (Move ${moveNum}).`;
+  });
   const [linkCopied, setLinkCopied] = useState(false);
   const [pgnCopied, setPgnCopied] = useState(false);
 
@@ -275,13 +514,57 @@ export default function App() {
         darkMode,
         soundOn,
         showArrow,
+        boardSide,
         botId: config.botId,
       };
       localStorage.setItem(PREFS_KEY, JSON.stringify(data));
     } catch {
       // ignore storage quota
     }
-  }, [darkMode, boardThemeId, pieceStyle, soundOn, showArrow, config.botId]);
+  }, [darkMode, boardThemeId, pieceStyle, soundOn, showArrow, boardSide, config.botId]);
+
+  // Keep latest match state in a ref so unload/background listeners always flush live clocks
+  const latestMatchRef = useRef({
+    config,
+    timeline,
+    clocks,
+    orientation,
+    gameState,
+    isArchivedReview,
+  });
+  latestMatchRef.current = {
+    config,
+    timeline,
+    clocks,
+    orientation,
+    gameState,
+    isArchivedReview,
+  };
+
+  // Auto-save in-progress bot match whenever moves, orientation, config, or game state change
+  useEffect(() => {
+    persistBotMatchState(latestMatchRef.current);
+  }, [config, timeline, orientation, gameState, isArchivedReview]);
+
+  // Flush exact live clocks & state when tab/PWA is backgrounded, refreshed, or closed
+  useEffect(() => {
+    const flushSavedBotMatch = () => {
+      persistBotMatchState(latestMatchRef.current);
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushSavedBotMatch();
+      }
+    };
+    window.addEventListener('pagehide', flushSavedBotMatch);
+    window.addEventListener('beforeunload', flushSavedBotMatch);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushSavedBotMatch);
+      window.removeEventListener('beforeunload', flushSavedBotMatch);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
 
   // Live snapshot (always latest move) vs Displayed snapshot (can scrub backward/forward)
   const livePly = timeline.length - 1;
@@ -334,6 +617,8 @@ export default function App() {
       config.timeControl === 'untimed' ||
       gameState !== 'PLAYING' ||
       dealingState.active ||
+      showSplash ||
+      showIntro ||
       livePly === 0
     ) {
       return;
@@ -361,44 +646,117 @@ export default function App() {
     }, 100);
 
     return () => window.clearInterval(timer);
-  }, [clocks !== null, config.timeControl, currentTurn, dealingState.active, gameState, livePly]);
+  }, [
+    clocks !== null,
+    config.timeControl,
+    currentTurn,
+    dealingState.active,
+    gameState,
+    livePly,
+    showIntro,
+    showSplash,
+  ]);
 
-  // Record finished bot match into personal offline stats once per match
+  // Record finished match into personal stats (bot games) and full Game History (all modes)
   useEffect(() => {
-    if (gameState !== 'GAME_OVER' || matchRecordedRef.current) return;
-    if (config.mode !== 'bot' || livePly === 0) return;
+    if (gameState !== 'GAME_OVER' || matchRecordedRef.current || isArchivedReview) return;
+    if (livePly === 0) return;
 
     matchRecordedRef.current = true;
-    let outcome: 'win' | 'loss' | 'draw' = 'draw';
-    if (resignedBy) {
-      outcome = resignedBy === config.playerColor ? 'loss' : 'win';
-    } else if (timedOutBy) {
-      outcome = timedOutBy === config.playerColor ? 'loss' : 'win';
+
+    let winnerColor: Color | null = null;
+    let resultLabel = 'Match complete';
+
+    if (timedOutBy) {
+      winnerColor = timedOutBy === 'w' ? 'b' : 'w';
+      resultLabel = `${winnerColor === 'w' ? 'White' : 'Black'} wins on time`;
+    } else if (resignedBy) {
+      winnerColor = resignedBy === 'w' ? 'b' : 'w';
+      resultLabel = `${winnerColor === 'w' ? 'White' : 'Black'} wins by resignation`;
     } else if (liveChess.isCheckmate()) {
-      const winner: Color = currentTurn === 'w' ? 'b' : 'w';
-      outcome = winner === config.playerColor ? 'win' : 'loss';
-    } else {
-      outcome = 'draw';
+      winnerColor = currentTurn === 'w' ? 'b' : 'w';
+      resultLabel = `Checkmate — ${winnerColor === 'w' ? 'White' : 'Black'} wins`;
+    } else if (liveChess.isStalemate()) {
+      resultLabel = 'Draw by stalemate';
+    } else if (liveChess.isThreefoldRepetition()) {
+      resultLabel = 'Draw by repetition';
+    } else if (liveChess.isInsufficientMaterial()) {
+      resultLabel = 'Draw — insufficient material';
+    } else if (liveChess.isDraw()) {
+      resultLabel = 'Match drawn';
     }
 
-    setStats((prev) =>
-      applyMatchResultToStats(prev, {
-        outcome,
-        botId: config.botId,
-        isChaos: config.cardsEnabled,
-      })
-    );
+    let outcome: SavedGameOutcome = 'finished';
+    if (config.mode === 'bot') {
+      const botOutcome: 'win' | 'loss' | 'draw' =
+        winnerColor === null ? 'draw' : winnerColor === config.playerColor ? 'win' : 'loss';
+      outcome = botOutcome;
+
+      const playerMoves = liveSnap.moves.filter((m) => m.color === config.playerColor).length;
+      const playerCaptures = liveSnap.moves.filter(
+        (m) => m.color === config.playerColor && Boolean(m.captured)
+      ).length;
+
+      setStats((prev) =>
+        applyMatchResultToStats(prev, {
+          outcome: botOutcome,
+          botId: config.botId,
+          isChaos: config.cardsEnabled,
+          playerMoves,
+          playerCaptures,
+        })
+      );
+    } else if (config.mode === 'p2p') {
+      outcome = winnerColor === null ? 'draw' : winnerColor === p2pMyColor ? 'win' : 'loss';
+    } else {
+      outcome = winnerColor === null ? 'draw' : 'finished';
+    }
+
+    const bot = config.mode === 'bot' ? getBotById(config.botId) : null;
+    const opponentName = bot
+      ? bot.name
+      : config.mode === 'local'
+        ? 'Pass & Play'
+        : config.mode === 'link'
+          ? 'Link Duel'
+          : 'Live Opponent';
+    const opponentSub = bot ? `${bot.elo}` : undefined;
+
+    const savedRecord: SavedGameRecord = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      playedAt: Date.now(),
+      mode: config.mode,
+      botId: bot?.id,
+      opponentName,
+      opponentSub,
+      playerColor: config.mode === 'p2p' ? p2pMyColor : config.playerColor,
+      outcome,
+      resultLabel,
+      moveCount: liveSnap.moves.length,
+      tilesTriggered: liveSnap.events.length,
+      cardsEnabled: config.cardsEnabled,
+      cardCount: config.cardCount,
+      cardVisibility: config.cardVisibility,
+      timeControl: config.timeControl,
+      pgn: buildPgnFromMoves(liveSnap.moves),
+      config,
+      timeline,
+    };
+
+    setHistory((prev) => appendGameHistory(prev, savedRecord));
   }, [
-    config.botId,
-    config.cardsEnabled,
-    config.mode,
-    config.playerColor,
+    config,
     currentTurn,
     gameState,
+    isArchivedReview,
     liveChess,
     livePly,
+    liveSnap.events.length,
+    liveSnap.moves,
+    p2pMyColor,
     resignedBy,
     timedOutBy,
+    timeline,
   ]);
 
   // Keyboard arrow navigation (Left/Right/Up/Down/Home/End)
@@ -426,12 +784,12 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeTab, livePly]);
 
-  // Clear transient status hint
+  // Clear transient status hint (pause timer while splash/intro covers screen)
   useEffect(() => {
-    if (!statusHint) return;
+    if (!statusHint || showSplash || showIntro) return;
     const t = window.setTimeout(() => setStatusHint(null), 3200);
     return () => window.clearTimeout(t);
-  }, [statusHint]);
+  }, [showIntro, showSplash, statusHint]);
 
   // Auto-dismiss triggered tile reveal banner after 6.5s (pauses while expanded so user can read comfortably)
   useEffect(() => {
@@ -440,12 +798,20 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [activeReveal, expandedEffect]);
 
-  // Auto-clear square animation overlay after animation finishes
+  // Auto-clear square animation overlay after animation finishes (False Floor runs longer for visibility)
   useEffect(() => {
     if (!activeAnimation) return;
-    const t = window.setTimeout(() => setActiveAnimation(null), 1220);
+    const durationMs = activeAnimation.cardId === 'false_floor' ? 2050 : 1320;
+    const t = window.setTimeout(() => setActiveAnimation(null), durationMs);
     return () => window.clearTimeout(t);
   }, [activeAnimation]);
+
+  // Auto-clear RNG piece kill animations after ~1.6s
+  useEffect(() => {
+    if (activeKills.length === 0) return;
+    const t = window.setTimeout(() => setActiveKills([]), 1620);
+    return () => window.clearTimeout(t);
+  }, [activeKills]);
 
   // Auto-clear Game Master hazard reaction overlay
   useEffect(() => {
@@ -583,6 +949,7 @@ export default function App() {
       ok: boolean;
       next?: Snapshot & {
         triggeredEvent: TriggeredTileEvent | null;
+        kills: PieceKillEvent[];
         droppedTiles: BoardTrap[];
         sound: 'move' | 'capture' | 'check' | 'tile' | 'gameover';
         isGameOver: boolean;
@@ -671,6 +1038,7 @@ export default function App() {
         // Tick existing poisons belonging to the player whose turn just ended
         const nextPoisoned: PoisonCurse[] = [];
         const poisonNotes: string[] = [];
+        const bounceKills: PieceKillEvent[] = [];
         for (const curse of state.poisonedPieces) {
           const occupant = board.get(curse.square);
           if (!occupant || occupant.color !== curse.color || occupant.type === 'k') continue;
@@ -696,6 +1064,13 @@ export default function App() {
                 if (nextLock?.square === curse.square) nextLock = null;
                 if (nextCloak?.square === curse.square) nextCloak = null;
                 if (nextChosen?.square === curse.square) nextChosen = null;
+                bounceKills.push({
+                  id: `${nextPly}-kill-poison-${curse.square}-${Date.now()}`,
+                  square: curse.square,
+                  piece: perished,
+                  color: curse.color,
+                  style: pickRandomKillStyle(),
+                });
                 poisonNotes.push(
                   `Poison claimed the ${pieceNames[perished]} on ${curse.square} after 3 turns!`
                 );
@@ -727,6 +1102,7 @@ export default function App() {
             events: [evt, ...state.events],
             lastMove: { from, to },
             triggeredEvent: evt,
+            kills: bounceKills,
             droppedTiles: [],
             sound: isOverAfterBounce ? 'gameover' : 'tile',
             isGameOver: isOverAfterBounce,
@@ -740,6 +1116,7 @@ export default function App() {
         captured?: PieceSymbol;
         promotion?: PieceSymbol;
         san: string;
+        isEnPassant?: boolean;
       } | null = null;
 
       if (matching.isChosenOneMove) {
@@ -756,11 +1133,26 @@ export default function App() {
             captured: std.captured,
             promotion: std.promotion,
             san: std.san,
+            isEnPassant: std.flags.includes('e'),
           };
         }
       }
 
       if (!executed) return { ok: false };
+
+      const kills: PieceKillEvent[] = [];
+      if (executed.captured) {
+        const capturedSquare = (
+          executed.isEnPassant ? `${to[0]}${from[1]}` : to
+        ) as Square;
+        kills.push({
+          id: `${nextPly}-kill-cap-${capturedSquare}-${Date.now()}`,
+          square: capturedSquare,
+          piece: executed.captured,
+          color: oppColor,
+          style: pickRandomKillStyle(),
+        });
+      }
 
       let nextWards = state.wards
         .filter((w) => w.square !== to)
@@ -1036,6 +1428,13 @@ export default function App() {
               if (nextLock?.square === curse.square) nextLock = null;
               if (nextShadowCloak?.square === curse.square) nextShadowCloak = null;
               if (nextChosenOne?.square === curse.square) nextChosenOne = null;
+              kills.push({
+                id: `${nextPly}-kill-poison-${curse.square}-${Date.now()}`,
+                square: curse.square,
+                piece: perished,
+                color: curse.color,
+                style: pickRandomKillStyle(),
+              });
               poisonResolutionEvents.push({
                 id: `${nextPly}-poison-perish-${curse.square}-${Date.now()}`,
                 cardId: 'poison_curse',
@@ -1123,6 +1522,7 @@ export default function App() {
           events: triggeredEvent ? [triggeredEvent, ...state.events] : state.events,
           lastMove: { from, to },
           triggeredEvent,
+          kills,
           droppedTiles,
           sound,
           isGameOver: isOver,
@@ -1137,6 +1537,10 @@ export default function App() {
     (nextCfg: MatchConfig) => {
       clearDealTimers();
       matchRecordedRef.current = false;
+      setIsArchivedReview(false);
+      if (nextCfg.mode === 'bot') {
+        clearSavedBotMatch();
+      }
 
       const initialTraps = nextCfg.cardsEnabled
         ? generateBoardTraps(nextCfg.seed, nextCfg.enabledCardIds, nextCfg.cardCount)
@@ -1150,6 +1554,7 @@ export default function App() {
       setActiveReveal(null);
       setExpandedEffect(false);
       setActiveAnimation(null);
+      setActiveKills([]);
       setGmReactionId(null);
       setResignedBy(null);
       setTimedOutBy(null);
@@ -1288,6 +1693,10 @@ export default function App() {
         );
       }
 
+      if (res.next.kills.length > 0) {
+        setActiveKills(res.next.kills);
+      }
+
       if (res.next.triggeredEvent) {
         const evt = res.next.triggeredEvent;
         setActiveReveal(evt);
@@ -1419,13 +1828,21 @@ export default function App() {
         midMatchDrops: hostCfg.midMatchDrops,
       });
       startMatch(hostCfg);
-      setStatusHint('Opponent connected live via encrypted P2P.');
+      setStatusHint('Connected live. Match ready.');
     }
   }, [p2pStatus, startMatch]);
 
   // Bot turn runner (tile-aware on Revealed boards, deliberately paced so players can follow moves & tile triggers)
   useEffect(() => {
-    if (gameState !== 'PLAYING' || config.mode !== 'bot' || dealingState.active) return;
+    if (
+      gameState !== 'PLAYING' ||
+      config.mode !== 'bot' ||
+      dealingState.active ||
+      showSplash ||
+      showIntro
+    ) {
+      return;
+    }
     if (currentTurn === config.playerColor) return;
 
     let cancelled = false;
@@ -1436,16 +1853,24 @@ export default function App() {
       lastMoveRec?.cardTriggered ||
         (liveSnap.events[0] && liveSnap.events[0].ply === liveSnap.moves.length)
     );
+    const lastWasFalseFloor = Boolean(
+      liveSnap.events[0]?.cardId === 'false_floor' &&
+        liveSnap.events[0].ply === liveSnap.moves.length
+    );
     const isBotDoubleTurn = Boolean(lastMoveRec && lastMoveRec.color === currentTurn);
 
-    // Extra breathing room after tile triggers and Tempo Surge double-turns so every effect is readable
-    const preDelayMs = isBotDoubleTurn
-      ? 2100
-      : lastMoveTriggeredTile
-        ? 1750
-        : liveSnap.moves.length === 0
-          ? 500
-          : 750;
+    // Extra breathing room after False Floor falls, tile triggers, captures/kills, and Tempo Surge double-turns
+    const preDelayMs = lastWasFalseFloor
+      ? 2300
+      : isBotDoubleTurn
+        ? 2100
+        : lastMoveTriggeredTile
+          ? 1850
+          : lastMoveRec?.captured
+            ? 1450
+            : liveSnap.moves.length === 0
+              ? 500
+              : 750;
 
     const revealedTraps =
       config.cardsEnabled && config.cardVisibility === 'revealed'
@@ -1496,6 +1921,8 @@ export default function App() {
     liveSnap.stasisLock,
     liveSnap.traps,
     liveSnap.wards,
+    showIntro,
+    showSplash,
   ]);
 
   const canInteract = useMemo(() => {
@@ -1531,6 +1958,7 @@ export default function App() {
     setTimedOutBy(null);
     setActiveReveal(null);
     setExpandedEffect(false);
+    setActiveKills([]);
   };
 
   const handleResign = () => {
@@ -1558,16 +1986,90 @@ export default function App() {
     startMatch({ ...config, seed: newSeed });
   };
 
+  const handleStartConfiguredMatch = useCallback(() => {
+    startMatch({
+      mode: 'bot',
+      botId: setup.botId,
+      playerColor: setup.playerColor,
+      autoFlipLocal: config.autoFlipLocal,
+      cardsEnabled: setup.cardsEnabled,
+      cardVisibility: setup.cardVisibility,
+      enabledCardIds: setup.enabledCardIds,
+      cardCount: setup.cardCount,
+      midMatchDrops: setup.midMatchDrops,
+      timeControl: setup.timeControl,
+      seed: generateSeed(),
+    });
+  }, [config.autoFlipLocal, setup, startMatch]);
+
+  const handleCleanBoard = useCallback(() => {
+    setSetup((prev) => ({
+      ...prev,
+      playerColor: 'w',
+      cardsEnabled: false,
+      timeControl: 'untimed',
+    }));
+    startMatch({
+      ...config,
+      mode: 'bot',
+      playerColor: 'w',
+      cardsEnabled: false,
+      timeControl: 'untimed',
+      seed: generateSeed(),
+    });
+  }, [config, startMatch]);
+
+  const handleLoadHistoryGame = useCallback(
+    (record: SavedGameRecord) => {
+      clearDealTimers();
+      matchRecordedRef.current = true;
+      setIsArchivedReview(true);
+      setConfig(record.config);
+      setTimeline(record.timeline);
+      setViewPly(record.timeline.length - 1);
+      setActiveReveal(null);
+      setExpandedEffect(false);
+      setActiveAnimation(null);
+      setActiveKills([]);
+      setGmReactionId(null);
+      setResignedBy(null);
+      setTimedOutBy(null);
+      setShowGameOverModal(false);
+      setBotThinking(false);
+      setClocks(null);
+      setGameState('GAME_OVER');
+      setOrientation(record.config.mode === 'local' ? 'w' : record.playerColor);
+      setDealingState({
+        active: false,
+        batchTiles: [],
+        baseVisibleCount: 0,
+        placedInBatch: 0,
+        activeIndex: 0,
+        isStamping: false,
+      });
+      setStatusHint(
+        `Reviewing saved match vs ${record.opponentName} (${record.resultLabel}). Use arrows or move list to step through.`
+      );
+      setActiveTab('play');
+    },
+    [clearDealTimers]
+  );
+
+  const handleDeleteHistoryGame = useCallback((id: string) => {
+    setHistory((prev) => deleteGameHistoryEntry(prev, id));
+  }, []);
+
+  const handleClearHistory = useCallback(() => {
+    setHistory(clearGameHistory());
+  }, []);
+
+  const handleResetStats = useCallback(() => {
+    setStats(resetPlayerStats());
+  }, []);
+
   const handleCopyPgn = async () => {
-    const lines: string[] = [];
-    for (let i = 0; i < liveSnap.moves.length; i += 2) {
-      const moveNum = Math.floor(i / 2) + 1;
-      const w = liveSnap.moves[i]?.san ?? '';
-      const b = liveSnap.moves[i + 1]?.san;
-      lines.push(b ? `${moveNum}. ${w} ${b}` : `${moveNum}. ${w}`);
-    }
     try {
-      await navigator.clipboard.writeText(lines.join(' '));
+      await navigator.clipboard.writeText(buildPgnFromMoves(liveSnap.moves));
       setPgnCopied(true);
       setTimeout(() => setPgnCopied(false), 1800);
     } catch {
@@ -1672,8 +2174,8 @@ export default function App() {
     }
     if (config.mode === 'p2p') {
       return side === p2pMyColor
-        ? { name: 'You', sub: 'Direct P2P', shortSub: 'P2P' }
-        : { name: 'Opponent', sub: 'Direct P2P', shortSub: 'P2P' };
+        ? { name: 'You', sub: 'Live Match', shortSub: 'Live' }
+        : { name: 'Opponent', sub: 'Live Match', shortSub: 'Live' };
     }
     if (config.mode === 'link') {
       return {
@@ -1799,9 +2301,10 @@ export default function App() {
       Boolean(viewedSnap.lineBarrier) ||
       Boolean(viewedSnap.stasisLock));
 
-  const reviewedMoveEvent = isReviewingHistory
-    ? viewedSnap.events.find((e) => e.ply === clampedViewPly) ?? null
-    : null;
+  const reviewedMoveEvent =
+    isReviewingHistory || isArchivedReview
+      ? viewedSnap.events.find((e) => e.ply === clampedViewPly) ?? null
+      : null;
   const latestTileEvent = viewedSnap.events[0] ?? null;
 
   const showDockTicker = Boolean(
@@ -1904,7 +2407,19 @@ export default function App() {
             </button>
           </div>
         </div>
-        <PWAInstallButton compact />
+        <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+          <button
+            type="button"
+            onClick={() => {
+              setShowAppearance(false);
+              setShowIntro(true);
+            }}
+            className="w-full px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          >
+            How to play
+          </button>
+          <PWAInstallButton compact />
+        </div>
       </div>
     ) : null;
 
@@ -2202,19 +2717,21 @@ export default function App() {
         </span>
       </div>
 
-      {/* Row B: Undo · Flip · Resign · Locked/Unlocked Tiles */}
-      <div className="flex items-center justify-between gap-1 @[300px]:gap-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-800 min-w-0">
-        <div className="flex items-center gap-1 @[300px]:gap-1.5 min-w-0">
-          <button
-            type="button"
-            onClick={handleUndo}
-            disabled={livePly === 0 || config.mode === 'p2p' || botThinking}
-            title="Undo move"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Undo2 className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden @[260px]:inline">Undo</span>
-          </button>
+      {/* Row B: Match Actions · Locked/Unlocked Tiles */}
+      <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-800">
+        <div className="flex flex-wrap items-center gap-1 @[300px]:gap-1.5">
+          {gameState !== 'GAME_OVER' && (
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={livePly === 0 || config.mode === 'p2p' || botThinking || isArchivedReview}
+              title="Undo move"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Undo2 className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden @[290px]:inline">Undo</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -2223,17 +2740,27 @@ export default function App() {
             className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0"
           >
             <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden @[260px]:inline">Flip</span>
+            <span className="hidden @[290px]:inline">Flip</span>
           </button>
 
           {gameState === 'GAME_OVER' ? (
-            <button
-              type="button"
-              onClick={handlePlayAgain}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#0F766E] text-xs font-medium text-white hover:bg-[#0D655E] cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <span>Rematch</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={handlePlayAgain}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#0F766E] text-xs font-medium text-white hover:bg-[#0D655E] cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span>Rematch</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCleanBoard}
+                title="Return to a clean starting board"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span>Home</span>
+              </button>
+            </>
           ) : (
             <button
               type="button"
@@ -2270,9 +2797,11 @@ export default function App() {
           disabled={isCardsLocked}
           onClick={() => {
             if (isCardsLocked) return;
+            const nextEnabled = !config.cardsEnabled;
+            setSetup((prev) => ({ ...prev, cardsEnabled: nextEnabled }));
             startMatch({
               ...config,
-              cardsEnabled: !config.cardsEnabled,
+              cardsEnabled: nextEnabled,
               seed: generateSeed(),
             });
           }}
@@ -2296,10 +2825,10 @@ export default function App() {
           ) : (
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
           )}
-          <span className="hidden @[300px]:inline">
+          <span className="hidden @[320px]:inline">
             {config.cardsEnabled ? `Tiles (${remainingTrapsCount})` : 'Tiles: Off'}
           </span>
-          <span className="inline @[300px]:hidden">
+          <span className="inline @[320px]:hidden">
             {config.cardsEnabled ? `(${remainingTrapsCount})` : 'Off'}
           </span>
         </button>
@@ -2330,6 +2859,7 @@ export default function App() {
                 { id: 'bots', label: 'Bots' },
                 { id: 'cards', label: 'Tiles' },
                 { id: 'multiplayer', label: 'Two-Player' },
+                { id: 'history', label: 'History' },
               ] as const
             ).map((item) => (
               <button
@@ -2347,14 +2877,16 @@ export default function App() {
             ))}
           </nav>
 
-          <div className="hidden sm:flex items-center shrink-0">
-            <button
-              type="button"
-              onClick={handlePlayAgain}
-              className="px-3.5 py-1.5 rounded-lg bg-[#111418] dark:bg-slate-100 text-xs font-medium text-white dark:text-[#111418] hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              New Match
-            </button>
+          <div className="hidden sm:flex items-center justify-end min-w-[96px] shrink-0">
+            {(activeTab === 'bots' || activeTab === 'cards') && (
+              <button
+                type="button"
+                onClick={handleStartConfiguredMatch}
+                className="px-3.5 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#0D655E] text-xs font-medium text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Start Match
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -2363,70 +2895,21 @@ export default function App() {
       <main className="flex-1 min-h-0 overflow-y-auto">
         {activeTab === 'bots' && (
           <BotsView
-            selectedBotId={config.botId}
-            cardsEnabled={config.cardsEnabled}
-            timeControl={config.timeControl}
+            setup={setup}
             stats={stats}
-            onStartBotMatch={(botId, playerColor, withCards, timeControl) => {
-              startMatch({
-                ...config,
-                mode: 'bot',
-                botId,
-                playerColor,
-                cardsEnabled: withCards,
-                timeControl,
-                seed: generateSeed(),
-              });
-            }}
+            onUpdateSetup={handleUpdateSetup}
+            onOpenTiles={() => setActiveTab('cards')}
+            onStartMatch={handleStartConfiguredMatch}
           />
         )}
 
         {activeTab === 'cards' && (
           <TilesConfigView
-            enabledTileIds={config.enabledCardIds}
-            tileVisibility={config.cardVisibility}
-            tileCount={config.cardCount}
-            midMatchDrops={config.midMatchDrops}
+            setup={setup}
             pieceStyle={pieceStyle}
-            onToggleTile={(id: TileEffectId) => {
-              setConfig((prev) => {
-                const exists = prev.enabledCardIds.includes(id);
-                if (exists && prev.enabledCardIds.length === 1) return prev;
-                const next = exists
-                  ? prev.enabledCardIds.filter((c) => c !== id)
-                  : [...prev.enabledCardIds, id];
-                return { ...prev, enabledCardIds: next };
-              });
-            }}
-            onSetTilePool={(ids: TileEffectId[]) => {
-              if (ids.length === 0) return;
-              setConfig((prev) => ({ ...prev, enabledCardIds: ids }));
-            }}
-            onChangeVisibility={(vis: CardVisibility) =>
-              setConfig((prev) => ({ ...prev, cardVisibility: vis }))
-            }
-            onChangeCount={(cardCount: number) => setConfig((prev) => ({ ...prev, cardCount }))}
-            onToggleMidMatchDrops={() =>
-              setConfig((prev) => ({ ...prev, midMatchDrops: !prev.midMatchDrops }))
-            }
-            onApplyPreset={(preset: ChaosPreset) => {
-              startMatch({
-                ...config,
-                cardsEnabled: preset.cardsEnabled,
-                cardCount: preset.tileCount,
-                cardVisibility: preset.visibility,
-                midMatchDrops: preset.midMatchDrops,
-                enabledCardIds: preset.pool,
-                seed: generateSeed(),
-              });
-            }}
-            onLaunchTileMatch={() =>
-              startMatch({
-                ...config,
-                cardsEnabled: true,
-                seed: generateSeed(),
-              })
-            }
+            onUpdateSetup={handleUpdateSetup}
+            onOpenBots={() => setActiveTab('bots')}
+            onStartMatch={handleStartConfiguredMatch}
           />
         )}
 
@@ -2479,8 +2962,25 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'history' && (
+          <HistoryView
+            stats={stats}
+            history={history}
+            pieceStyle={pieceStyle}
+            onReviewGame={handleLoadHistoryGame}
+            onDeleteGame={handleDeleteHistoryGame}
+            onClearHistory={handleClearHistory}
+            onResetStats={handleResetStats}
+            onGoToBoard={() => setActiveTab('play')}
+          />
+        )}
+
         {activeTab === 'play' && (
-          <div className="min-h-full w-full max-w-[1320px] mx-auto px-2 sm:px-5 wide:px-5 py-1 sm:py-2 wide:py-2.5 flex flex-col wide:flex-row items-center justify-center wide:gap-4 lg:gap-6 [--board-sq:min(calc(100dvh-72px),calc(100vw-324px),760px)] xl:[--board-sq:min(calc(100dvh-76px),calc(100vw-412px),800px)]">
+          <div
+            className={`min-h-full w-full max-w-[1320px] mx-auto px-2 sm:px-5 wide:px-5 py-1 sm:py-2 wide:py-2.5 flex flex-col items-center justify-center wide:gap-4 lg:gap-6 [--board-sq:min(calc(100dvh-72px),calc(100vw-324px),760px)] xl:[--board-sq:min(calc(100dvh-76px),calc(100vw-412px),800px)] ${
+              boardSide === 'right' ? 'wide:flex-row-reverse' : 'wide:flex-row'
+            }`}
+          >
             {/* Primary Board Column: Full-height hero square in Landscape (wide:), balanced vertical stack in Portrait */}
             <div
               className={`w-full mx-auto wide:mx-0 flex flex-col wide:w-auto wide:max-w-none wide:shrink-0 ${
@@ -2525,6 +3025,7 @@ export default function App() {
                     chosenOne={viewedSnap.chosenOne}
                     poisonedPieces={viewedSnap.poisonedPieces}
                     activeAnimation={isReviewingHistory ? null : activeAnimation}
+                    activeKills={isReviewingHistory ? [] : activeKills}
                     gmReactionId={isReviewingHistory ? null : gmReactionId}
                     dealingOverlay={
                       dealingState.active && !isReviewingHistory
@@ -2763,6 +3264,24 @@ export default function App() {
                     >
                       <SlidersHorizontal className="w-3.5 h-3.5" />
                     </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setBoardSide((s) => (s === 'right' ? 'left' : 'right'))}
+                      title={
+                        boardSide === 'right'
+                          ? 'Move board to left side'
+                          : 'Move board to right side'
+                      }
+                      aria-label={
+                        boardSide === 'right'
+                          ? 'Move board to left side'
+                          : 'Move board to right side'
+                      }
+                      className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 cursor-pointer"
+                    >
+                      <ArrowLeftRight className="w-3.5 h-3.5" />
+                    </button>
                   </div>
 
                   {liveSnap.moves.length > 0 && (
@@ -2789,7 +3308,9 @@ export default function App() {
                 </div>
 
                 {/* Landscape Appearance Popover anchored cleanly above the utility bar */}
-                {renderAppearancePopover('right-2 bottom-12')}
+                {renderAppearancePopover(
+                  boardSide === 'right' ? 'left-2 bottom-12' : 'right-2 bottom-12'
+                )}
               </div>
 
               {/* 5. Bottom Player Strip ("You") */}
@@ -2822,24 +3343,55 @@ export default function App() {
             <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
               {gameOverSummary.detail}
             </p>
-            <div className="mt-6 flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setShowGameOverModal(false)}
-                className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
-              >
-                Review Game
-              </button>
+            <div className="mt-6 space-y-2.5">
               <button
                 type="button"
                 onClick={handlePlayAgain}
-                className="flex-1 rounded-lg bg-[#0F766E] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#0D655E] cursor-pointer whitespace-nowrap"
+                className="w-full rounded-lg bg-[#0F766E] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#0D655E] transition-colors cursor-pointer whitespace-nowrap"
               >
                 Play Again
+              </button>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowGameOverModal(false)}
+                  className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Review Game
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCleanBoard}
+                  className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Home
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowGameOverModal(false);
+                  setActiveTab('bots');
+                }}
+                className="w-full rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Edit Bots &amp; Tiles
               </button>
             </div>
           </div>
         </div>
+      )}
+
+      {showIntro && !showSplash && (
+        <FirstTimeIntro
+          pieceStyle={pieceStyle}
+          onStartPlaying={() => handleCloseIntro(false)}
+          onCustomizeMatch={() => handleCloseIntro(true)}
+        />
+      )}
+
+      {showSplash && (
+        <SplashScreen pieceStyle={pieceStyle} onComplete={handleSplashComplete} />
       )}
 
       <OfflineIndicator />

@@ -1,5 +1,7 @@
 import React from 'react';
 import type { Color, Square } from 'chess.js';
+import gmGloveDealImg from '../assets/images/gm-glove-deal.png';
+import gmGloveEmblemImg from '../assets/images/gm-glove-emblem.png';
 import type { BoardTrap } from '../types/chess';
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
@@ -17,109 +19,45 @@ function squareToPercent(sq: Square, orientation: Color): { x: number; y: number
 
 interface MasterHandSvgProps {
   pose?: 'hover' | 'place' | 'emblem';
+  side?: 'right' | 'left';
   className?: string;
 }
 
 /**
- * Sculpted floating white-gloved right hand modeled after classic arena boss Master Hand,
- * crafted in Chaos Chess's clean architectural SVG vector style.
+ * Studio-lit 3D white-gloved Game Master hand.
+ * Uses dedicated transparent 3D renders for the poised Bot Emblem icon
+ * and the downward fingertip-dealing pose, mirrored accurately for Left & Right hands.
  */
 export const MasterHandSvg: React.FC<MasterHandSvgProps> = ({
   pose = 'hover',
+  side = 'right',
   className = 'w-full h-full',
 }) => {
-  const uid = `gm-hand-${pose}`;
+  const isEmblem = pose === 'emblem';
   const isPlacing = pose === 'place';
 
+  // Emblem render is a right hand (flip for left); Deal render is a left hand (flip for right)
+  const shouldFlip = isEmblem ? side === 'left' : side === 'right';
+  const src = isEmblem ? gmGloveEmblemImg : gmGloveDealImg;
+
+  const filter = isEmblem
+    ? 'drop-shadow(0 3px 5px rgba(8, 12, 22, 0.42))'
+    : isPlacing
+      ? 'drop-shadow(0 5px 6px rgba(8, 12, 22, 0.45))'
+      : 'drop-shadow(0 16px 14px rgba(8, 12, 22, 0.36))';
+
   return (
-    <svg
-      viewBox="0 0 80 88"
-      fill="none"
-      className={className}
+    <img
+      src={src}
+      alt=""
       aria-hidden="true"
+      draggable={false}
+      className={`${className} object-contain select-none pointer-events-none`}
       style={{
-        filter: isPlacing
-          ? 'drop-shadow(0 4px 5px rgba(15, 23, 42, 0.48))'
-          : 'drop-shadow(0 12px 12px rgba(15, 23, 42, 0.45))',
+        transform: shouldFlip ? 'scaleX(-1)' : undefined,
+        filter,
       }}
-    >
-      <defs>
-        <linearGradient id={`${uid}-glove`} x1="18%" y1="6%" x2="86%" y2="94%">
-          <stop offset="0%" stopColor="#FFFFFF" />
-          <stop offset="52%" stopColor="#EFF3F8" />
-          <stop offset="100%" stopColor="#CBD5E1" />
-        </linearGradient>
-        <linearGradient id={`${uid}-cuff`} x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#E2E8F0" />
-          <stop offset="100%" stopColor="#94A3B8" />
-        </linearGradient>
-        <linearGradient id={`${uid}-shadow`} x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stopColor="#94A3B8" stopOpacity="0.45" />
-          <stop offset="100%" stopColor="#475569" stopOpacity="0.1" />
-        </linearGradient>
-      </defs>
-
-      {/* Flared floating glove cuff (no arm attached — pure floating Master Hand) */}
-      <path
-        d="M27 10C34 7.5 46 7.5 53 10L57 22.5C48 25.5 32 25.5 23 22.5L27 10Z"
-        fill={`url(#${uid}-cuff)`}
-        stroke="#0F172A"
-        strokeWidth="2.3"
-        strokeLinejoin="round"
-      />
-      {/* Hollow cuff opening ellipse */}
-      <ellipse
-        cx="40"
-        cy="10.2"
-        rx="13"
-        ry="3.6"
-        fill="#1E293B"
-        stroke="#0F172A"
-        strokeWidth="2"
-      />
-
-      {/* Sculpted palm + outstretched fingers pointing downward over the board */}
-      {isPlacing ? (
-        /* Snapping / planting pose: index & middle fingers pressing directly down onto the square */
-        <g stroke="#0F172A" strokeWidth="2.3" strokeLinejoin="round" strokeLinecap="round">
-          <path
-            d="M23 22.5C20 27 17.5 33 15 39C12.5 44.5 14 48.5 18 49C21.5 49.4 23.5 45 25.5 40.5
-               L26 57C26 62 29 66 32.5 66C36 66 38 62.5 38.5 57.5
-               L39 74C39 78.5 42 81.5 45 81.5C48.5 81.5 51 78.5 51 74
-               L51 53.5C51 57.5 53.8 60.5 57 60.5C60.2 60.5 62.5 57.5 62 53
-               L60.5 37.5C60 30.5 58.8 26 57 22.5
-               C48 25.5 32 25.5 23 22.5Z"
-            fill={`url(#${uid}-glove)`}
-          />
-          {/* Classic 3 glove back-seam lines */}
-          <path d="M33 28.5L32 41" stroke="#64748B" strokeWidth="1.7" />
-          <path d="M42.5 28.5L43 42.5" stroke="#64748B" strokeWidth="1.7" />
-          <path d="M51.5 28L53 40" stroke="#64748B" strokeWidth="1.7" />
-          {/* Knuckle ridge highlight */}
-          <path d="M27.5 44.5C35 46.5 48 46 57.5 43" stroke="#94A3B8" strokeWidth="1.5" />
-        </g>
-      ) : (
-        /* Menacing hovering Master Hand pose: floating upright/poised fingers splayed gracefully */
-        <g stroke="#0F172A" strokeWidth="2.3" strokeLinejoin="round" strokeLinecap="round">
-          <path
-            d="M23 22.5C19.5 27.5 16.5 34.5 13.5 42C11.2 47.5 13 52 17.2 52.5C20.8 53 23.5 48.5 26 43
-               L25.5 64C25.5 68.8 28.2 72 31.5 72C34.8 72 37 69 37.5 64
-               L38.5 74.5C38.8 79 41.5 82 44.8 82C48 82 50.5 79 50.5 74.5
-               L51 67C51.5 71 54.2 73.5 57.2 73.5C60.4 73.5 62.5 70.5 62.2 65.5
-               L61.2 51.5C62.8 54 65.2 55 67.4 53.6C69.8 52 70.2 48 68.5 43.5
-               L62.5 30C60.5 26.2 59 24 57 22.5
-               C48 25.5 32 25.5 23 22.5Z"
-            fill={`url(#${uid}-glove)`}
-          />
-          {/* Iconic 3 stitched glove dorsal lines */}
-          <path d="M32.5 29L31.5 44.5" stroke="#64748B" strokeWidth="1.7" />
-          <path d="M42 29L42.5 46" stroke="#64748B" strokeWidth="1.7" />
-          <path d="M51 28.5L53 43.5" stroke="#64748B" strokeWidth="1.7" />
-          {/* Subtle palm/knuckle contour */}
-          <path d="M27.5 48.5C36 51 49.5 50.5 59.5 46.5" stroke={`url(#${uid}-shadow)`} strokeWidth="2.4" />
-        </g>
-      )}
-    </svg>
+    />
   );
 };
 
@@ -131,8 +69,8 @@ interface GameMasterDealerOverlayProps {
 }
 
 /**
- * Unobtrusive floating white-gloved hand choreography sweeping across the chessboard
- * to stamp mystery tiles into place with zero popup chrome or dimming.
+ * Dual 3D floating white-gloved Game Master hands (Left & Right) sweeping over the board
+ * in CSS 3D perspective to tap and seal mystery tiles cleanly onto target squares.
  */
 export const GameMasterDealerOverlay: React.FC<GameMasterDealerOverlayProps> = ({
   tiles,
@@ -151,12 +89,35 @@ export const GameMasterDealerOverlay: React.FC<GameMasterDealerOverlayProps> = (
       ? { x: 50, y: -14 }
       : { x: 50, y: -18 };
 
+  // Left hand deals left-half squares; Right hand deals right-half squares while the other hovers poised
+  const activeIsLeft = currentTile ? target.x < 50 : false;
+
+  const leftPos =
+    isEntering || isExiting
+      ? { x: 24, y: -16 }
+      : activeIsLeft
+        ? target
+        : { x: Math.max(14, Math.min(34, target.x - 36)), y: Math.max(16, target.y - 10) };
+
+  const rightPos =
+    isEntering || isExiting
+      ? { x: 76, y: -16 }
+      : !activeIsLeft
+        ? target
+        : { x: Math.min(86, Math.max(66, target.x + 36)), y: Math.max(16, target.y - 10) };
+
+  const leftStamping = !isEntering && !isExiting && activeIsLeft && isStamping;
+  const rightStamping = !isEntering && !isExiting && !activeIsLeft && isStamping;
+
+  const durationClass = isFast ? 'duration-135' : 'duration-190';
+
   return (
     <div
       className="absolute inset-0 z-30 pointer-events-none overflow-hidden"
+      style={{ perspective: '760px' }}
       aria-hidden="true"
     >
-      {/* Radial sealing ripple on the currently stamped square */}
+      {/* Crisp teal sealing ripple right on the stamped square */}
       {currentTile && isStamping && (
         <div
           key={`stamp-${currentTile.square}-${activeIndex}`}
@@ -170,38 +131,44 @@ export const GameMasterDealerOverlay: React.FC<GameMasterDealerOverlayProps> = (
         </div>
       )}
 
-      {/* Ground shadow tracking beneath the floating Master Hand */}
+      {/* === LEFT 3D GLOVE (fingertip anchored to x=44%, y=92% of sprite) === */}
       <div
-        className={`absolute pointer-events-none transition-all ease-out ${isFast ? 'duration-125' : 'duration-180'}`}
+        className={`absolute pointer-events-none transition-all ease-out ${durationClass}`}
         style={{
-          left: `${target.x}%`,
-          top: `${target.y}%`,
-          width: isStamping ? '14%' : '18%',
-          height: isStamping ? '5%' : '6.5%',
-          transform: `translate(-50%, ${isStamping ? '10%' : '45%'})`,
-          opacity: isEntering || isExiting ? 0 : isStamping ? 0.52 : 0.3,
+          left: `${leftPos.x}%`,
+          top: `${leftPos.y}%`,
+          width: '23%',
+          height: '23%',
+          transform:
+            isEntering || isExiting
+              ? 'translate(-44%, -138%) rotateX(20deg) rotateY(10deg) scale(0.92)'
+              : leftStamping
+                ? 'translate(-44%, -88%) rotateX(-12deg) rotateY(6deg) scale(0.92) rotate(4deg)'
+                : 'translate(-44%, -108%) rotateX(16deg) rotateY(12deg) scale(1.04) rotate(-4deg)',
+          opacity: isEntering || isExiting ? 0 : activeIsLeft ? 1 : 0.9,
         }}
       >
-        <div className="w-full h-full rounded-full bg-slate-950 blur-[4px]" />
+        <MasterHandSvg side="left" pose={leftStamping ? 'place' : 'hover'} />
       </div>
 
-      {/* The Floating White-Gloved Master Hand */}
+      {/* === RIGHT 3D GLOVE (mirrored; fingertip anchored to x=56%, y=92% of sprite) === */}
       <div
-        className={`absolute pointer-events-none transition-all ease-out ${isFast ? 'duration-125' : 'duration-180'}`}
+        className={`absolute pointer-events-none transition-all ease-out ${durationClass}`}
         style={{
-          left: `${target.x}%`,
-          top: `${target.y}%`,
-          width: '21%',
+          left: `${rightPos.x}%`,
+          top: `${rightPos.y}%`,
+          width: '23%',
           height: '23%',
-          transform: isEntering || isExiting
-            ? 'translate(-52%, -130%) scale(0.95)'
-            : isStamping
-              ? 'translate(-52%, -86%) scale(0.88) rotate(-7deg)'
-              : 'translate(-52%, -106%) scale(1.02) rotate(3deg)',
-          opacity: isEntering || isExiting ? 0 : 1,
+          transform:
+            isEntering || isExiting
+              ? 'translate(-56%, -138%) rotateX(20deg) rotateY(-10deg) scale(0.92)'
+              : rightStamping
+                ? 'translate(-56%, -88%) rotateX(-12deg) rotateY(-6deg) scale(0.92) rotate(-4deg)'
+                : 'translate(-56%, -108%) rotateX(16deg) rotateY(-12deg) scale(1.04) rotate(4deg)',
+          opacity: isEntering || isExiting ? 0 : !activeIsLeft ? 1 : 0.9,
         }}
       >
-        <MasterHandSvg pose={isStamping ? 'place' : 'hover'} />
+        <MasterHandSvg side="right" pose={rightStamping ? 'place' : 'hover'} />
       </div>
     </div>
   );
@@ -212,7 +179,7 @@ interface GameMasterReactionOverlayProps {
 }
 
 /**
- * Brief dramatic floating-hand snap gesture at the upper corner of the board
+ * Brief dual 3D floating-hands reaction at the upper corners of the board
  * whenever a major Hazard triggers during a match.
  */
 export const GameMasterReactionOverlay: React.FC<GameMasterReactionOverlayProps> = ({
@@ -221,10 +188,22 @@ export const GameMasterReactionOverlay: React.FC<GameMasterReactionOverlayProps>
   return (
     <div
       key={`gm-react-${eventId}`}
-      className="absolute top-1.5 right-1.5 w-[17%] h-[19%] pointer-events-none z-30 animate-gm-react"
+      className="absolute inset-0 pointer-events-none z-30 overflow-hidden"
+      style={{ perspective: '720px' }}
       aria-hidden="true"
     >
-      <MasterHandSvg pose="place" />
+      <div
+        className="absolute top-1.5 left-1.5 w-[17%] h-[17%] animate-gm-react"
+        style={{ transform: 'rotateX(12deg) rotateY(14deg)' }}
+      >
+        <MasterHandSvg side="left" pose="emblem" />
+      </div>
+      <div
+        className="absolute top-1.5 right-1.5 w-[17%] h-[17%] animate-gm-react"
+        style={{ transform: 'rotateX(12deg) rotateY(-14deg)' }}
+      >
+        <MasterHandSvg side="right" pose="emblem" />
+      </div>
     </div>
   );
 };
