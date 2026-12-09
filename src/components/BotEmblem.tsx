@@ -76,6 +76,50 @@ export const BotEmblem: React.FC<BotEmblemProps> = ({ botId, className = 'w-10 h
           <circle cx="32" cy="19" r="2.6" fill="#F59E0B" />
         </g>
       )}
+
+      {botId === 'boss-illusionist' && (
+        /* The Illusionist — split mirrored diamond mask & twin mirage reflections */
+        <g stroke="#0F172A" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
+          <polygon points="32,7 55,32 32,57 9,32" fill="#6366F1" fillOpacity="0.18" stroke="#818CF8" strokeWidth="1.8" />
+          <path d="M32 14L46 32L32 50V14Z" fill="#818CF8" fillOpacity="0.55" stroke="#312E81" />
+          <path d="M32 14L18 32L32 50V14Z" fill={`url(#${uid}-stone)`} />
+          <line x1="32" y1="10" x2="32" y2="54" stroke="#C7D2FE" strokeWidth="1.6" />
+          <circle cx="25.5" cy="31" r="2.2" fill="#0F172A" stroke="none" />
+          <circle cx="38.5" cy="31" r="2.2" fill="#EEF2FF" stroke="none" />
+        </g>
+      )}
+
+      {botId === 'boss-storywalker' && (
+        /* The Storywalker — open chronicle folio crowned by an astral compass star */
+        <g stroke="#0F172A" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
+          <circle cx="32" cy="32" r="23" fill="#D97706" fillOpacity="0.14" stroke="#F59E0B" strokeWidth="1.7" />
+          <path d="M15 41C21 38 27 38 32 42C37 38 43 38 49 41V27C43 24 37 24 32 28C27 24 21 24 15 27V41Z" fill={`url(#${uid}-stone)`} />
+          <line x1="32" y1="28" x2="32" y2="42" stroke="#0F172A" strokeWidth="1.8" />
+          <polygon points="32,11 34.8,18.2 42,21 34.8,23.8 32,31 29.2,23.8 22,21 29.2,18.2" fill="#F59E0B" stroke="#0F172A" strokeWidth="1.6" />
+        </g>
+      )}
+
+      {botId === 'boss-shapeshifter' && (
+        /* The Shapeshifter — fluid octagonal prism with dual-form morphing crest */
+        <g stroke="#0F172A" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
+          <polygon points="22,9 42,9 55,22 55,42 42,55 22,55 9,42 9,22" fill="#10B981" fillOpacity="0.16" stroke="#34D399" strokeWidth="1.8" />
+          <path d="M20 45C20 35 24 28 32 24C29 19 33 15 39 18C44 21 44 28 38 33C42 36 44 40 44 45H20Z" fill={`url(#${uid}-stone)`} />
+          <polygon points="32,27 38,34 32,41 26,34" fill="#10B981" stroke="#0F172A" strokeWidth="1.6" />
+          <circle cx="32" cy="34" r="2" fill="#ECFDF5" stroke="none" />
+        </g>
+      )}
+
+      {botId === 'boss-overseer' && (
+        /* The Overseer — panopticon grid bastion & crimson judgment lens */
+        <g stroke="#0F172A" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
+          <polygon points="32,7 53,16 53,42 32,57 11,42 11,16" fill="#E11D48" fillOpacity="0.16" stroke="#FB7185" strokeWidth="1.8" />
+          <path d="M19 20H25V25H29V20H35V25H39V20H45V30H19V20Z" fill={`url(#${uid}-stone)`} />
+          <line x1="19" y1="35" x2="45" y2="35" stroke="#FB7185" strokeWidth="2" />
+          <line x1="32" y1="30" x2="32" y2="48" stroke="#FB7185" strokeWidth="2" />
+          <circle cx="32" cy="39" r="5.5" fill="#E11D48" stroke="#0F172A" strokeWidth="1.8" />
+          <circle cx="32" cy="39" r="1.9" fill="#FFF1F2" stroke="none" />
+        </g>
+      )}
     </svg>
   );
 };

@@ -64,8 +64,11 @@ interface ChessBoardProps {
   dealingOverlay?: {
     tiles: BoardTrap[];
     activeIndex: number;
+    placedInBatch: number;
     isStamping: boolean;
+    isMidMatch: boolean;
   } | null;
+  recentDroppedSquares?: Square[];
   onAttemptMove: (from: Square, to: Square, promotion?: PieceSymbol) => boolean;
   onStatusHint?: (msg: string) => void;
 }
@@ -103,6 +106,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   activeKills = [],
   gmReactionId = null,
   dealingOverlay = null,
+  recentDroppedSquares = [],
   onAttemptMove,
   onStatusHint,
 }) => {
@@ -148,7 +152,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   }
 
   const allLegalMoves = interactive
-    ? getChaosLegalMoves(chess, { stasisLock, lineBarrier, shadowCloak, chosenOne })
+    ? getChaosLegalMoves(chess, { stasisLock, lineBarrier, shadowCloak, chosenOne, wards })
     : [];
 
   const legalTargets = new Map<Square, ChaosLegalMove[]>();
@@ -183,7 +187,11 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     const candidateMoves = allLegalMoves.filter((m) => m.from === from && m.to === to);
 
     if (candidateMoves.length === 0) {
-      if (lineBarrier && isSquareBlockedByBarrier(to, lineBarrier, turn)) {
+      if (inCheck && wardSet.get(to) && wardSet.get(to) !== turn) {
+        onStatusHint?.(
+          'Extra Life would bounce that capture and leave your King in check.'
+        );
+      } else if (lineBarrier && isSquareBlockedByBarrier(to, lineBarrier, turn)) {
         onStatusHint?.(
           `Blocked by Line Barrier across ${lineBarrier.axis === 'file' ? `file ${lineBarrier.target.toUpperCase()}` : `rank ${lineBarrier.target}`} this turn.`
         );
@@ -230,8 +238,14 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       return;
     }
 
-    // 2. Helpful feedback when tapping a blocked barrier square or cloaked enemy while holding a piece
+    // 2. Helpful feedback when tapping a blocked square while holding a piece
     if (selectedSquare && sq !== selectedSquare) {
+      if (inCheck && wardSet.get(sq) && wardSet.get(sq) !== turn) {
+        onStatusHint?.(
+          'Extra Life would bounce that capture and leave your King in check.'
+        );
+        return;
+      }
       if (lineBarrier && isSquareBlockedByBarrier(sq, lineBarrier, turn)) {
         onStatusHint?.(
           `Line Barrier blocks landings on ${lineBarrier.axis === 'file' ? `file ${lineBarrier.target.toUpperCase()}` : `rank ${lineBarrier.target}`} this turn.`
@@ -483,13 +497,22 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   />
                 )}
 
+                {/* Newly added mid-match tile highlight beacon so players can spot fresh drops */}
+                {trap && recentDroppedSquares.includes(sq) && (
+                  <span
+                    className="absolute inset-0.5 rounded-md pointer-events-none ring-2 ring-inset ring-teal-400/95 bg-teal-400/18 shadow-[inset_0_0_12px_rgba(45,212,191,0.42)] animate-subtle-pop"
+                    aria-hidden="true"
+                  />
+                )}
+
                 {/* Mystery / Revealed Tile Effect marker */}
                 {trap && (
                   <span
                     className="absolute inset-1.5 rounded-md pointer-events-none flex items-center justify-center border border-dashed transition-opacity animate-tile-pop-in"
                     style={{
-                      borderColor:
-                        cardVisibility === 'revealed'
+                      borderColor: recentDroppedSquares.includes(sq)
+                        ? '#2DD4BF'
+                        : cardVisibility === 'revealed'
                           ? `${TILE_EFFECTS[trap.cardId].accentHex}AA`
                           : isLight
                             ? 'rgba(15, 23, 42, 0.28)'
@@ -508,7 +531,11 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                         <span
                           className="w-2.5 h-2.5 rotate-45 border opacity-55"
                           style={{
-                            borderColor: isLight ? '#1E293B' : '#F8FAFC',
+                            borderColor: recentDroppedSquares.includes(sq)
+                              ? '#14B8A6'
+                              : isLight
+                                ? '#1E293B'
+                                : '#F8FAFC',
                           }}
                         />
                       ))}
@@ -782,7 +809,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
           tiles={dealingOverlay.tiles}
           orientation={orientation}
           activeIndex={dealingOverlay.activeIndex}
+          placedInBatch={dealingOverlay.placedInBatch}
           isStamping={dealingOverlay.isStamping}
+          isMidMatch={dealingOverlay.isMidMatch}
         />
       )}
 

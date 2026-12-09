@@ -36,14 +36,52 @@ const ICE_CONFIG: RTCConfiguration = {
   ],
 };
 
-function encodeSignal(desc: RTCSessionDescriptionInit): string {
+const SQUARE_RE = /^[a-h][1-8]$/;
+const PROMO_PIECES = new Set(['q', 'r', 'b', 'n']);
+
+export function isValidP2PMessage(raw: unknown): raw is P2PMessage {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const msg = raw as Record<string, unknown>;
+  if (msg.type === 'init') {
+    return (
+      (msg.hostColor === 'w' || msg.hostColor === 'b') &&
+      typeof msg.seed === 'string' &&
+      msg.seed.length > 0 &&
+      typeof msg.cardsEnabled === 'boolean' &&
+      (msg.cardVisibility === 'hidden' || msg.cardVisibility === 'revealed') &&
+      Array.isArray(msg.enabledCardIds) &&
+      typeof msg.cardCount === 'number'
+    );
+  }
+  if (msg.type === 'move') {
+    const validPromo =
+      msg.promotion === undefined ||
+      (typeof msg.promotion === 'string' && PROMO_PIECES.has(msg.promotion));
+    return (
+      typeof msg.from === 'string' &&
+      SQUARE_RE.test(msg.from) &&
+      typeof msg.to === 'string' &&
+      SQUARE_RE.test(msg.to) &&
+      validPromo
+    );
+  }
+  if (msg.type === 'resign') {
+    return msg.color === 'w' || msg.color === 'b';
+  }
+  if (msg.type === 'rematch') {
+    return typeof msg.seed === 'string' && msg.seed.length > 0;
+  }
+  return false;
+}
+
+export function encodeSignal(desc: RTCSessionDescriptionInit): string {
   return btoa(JSON.stringify({ t: desc.type, s: desc.sdp }))
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
     .replace(/=+$/, '');
 }
 
-function decodeSignal(code: string): RTCSessionDescriptionInit {
+export function decodeSignal(code: string): RTCSessionDescriptionInit {
   const cleaned = code.trim().replace(/-/g, '+').replace(/_/g, '/');
   const pad = cleaned.length % 4 === 0 ? '' : '='.repeat(4 - (cleaned.length % 4));
   const parsed = JSON.parse(atob(cleaned + pad)) as { t: RTCSdpType; s: string };
@@ -56,13 +94,13 @@ function decodeSignal(code: string): RTCSessionDescriptionInit {
 function waitForIceComplete(pc: RTCPeerConnection, timeoutMs = 4000): Promise<void> {
   if (pc.iceGatheringState === 'complete') return Promise.resolve();
   return new Promise((resolve) => {
-    const timer = window.setTimeout(() => {
+    const timer = globalThis.setTimeout(() => {
       pc.removeEventListener('icegatheringstatechange', onState);
       resolve();
     }, timeoutMs);
     const onState = () => {
       if (pc.iceGatheringState === 'complete') {
-        window.clearTimeout(timer);
+        globalThis.clearTimeout(timer);
         pc.removeEventListener('icegatheringstatechange', onState);
         resolve();
       }
@@ -99,8 +137,10 @@ export class ServerlessP2PClient {
     };
     channel.onmessage = (event) => {
       try {
-        const parsed = JSON.parse(String(event.data)) as P2PMessage;
-        this.onMessageCb?.(parsed);
+        const parsed: unknown = JSON.parse(String(event.data));
+        if (isValidP2PMessage(parsed)) {
+          this.onMessageCb?.(parsed);
+        }
       } catch {
         // Ignore malformed payloads
       }

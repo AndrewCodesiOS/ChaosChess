@@ -33,10 +33,14 @@ function fromBase64Url(b64: string): string {
   return new TextDecoder().decode(bytes);
 }
 
-export function encodeDuelLink(payload: LinkDuelPayload): string {
+export function encodeDuelLink(payload: LinkDuelPayload, baseUrl?: string): string {
   const token = toBase64Url(JSON.stringify(payload));
-  const baseUrl = `${window.location.origin}${window.location.pathname}`;
-  return `${baseUrl}#duel=${token}`;
+  const resolvedBase =
+    baseUrl ??
+    (typeof window !== 'undefined'
+      ? `${window.location.origin}${window.location.pathname}`
+      : 'https://chaoschess.local/');
+  return `${resolvedBase}#duel=${token}`;
 }
 
 export function decodeDuelFromHash(hash: string): LinkDuelPayload | null {

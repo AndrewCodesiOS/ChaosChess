@@ -39,42 +39,35 @@ import {
 import {
   ALL_TILE_EFFECT_IDS,
   TILE_EFFECTS,
-  applyFalseFloor,
-  applyPawnAscension,
-  applyPhantomWarp,
-  applyPoisonPerish,
-  applyReinforce,
-  applyShatterHex,
-  executeChosenOneMove,
-  flipFenTurn,
   generateBoardTraps,
-  generateMidMatchDrop,
   generateSeed,
-  getChaosLegalMoves,
-  pickLineBarrierAxis,
+  isChaosCheckmate,
 } from './engine/traps';
+import {
+  applyChaosMove,
+  extractSnapshot,
+  makeInitialSnapshot,
+  replayDuelTokens,
+  undoTimeline,
+} from './engine/matchRules';
+import { createInitialBossState, getBossDef } from './engine/bosses';
 import {
   TIME_CONTROLS,
   type BoardThemeId,
   type BoardTrap,
-  type ChosenOneBuff,
+  type BossAbilityEvent,
+  type BossId,
   type GameState,
-  type LineBarrier,
   type MatchConfig,
   type MatchSetup,
-  type MoveRecord,
   type PieceKillEvent,
   type PieceStyleId,
-  type PoisonCurse,
   type SavedGameOutcome,
   type SavedGameRecord,
-  type ShadowCloak,
   type Snapshot,
-  type StasisLock,
   type TileEffectId,
   type TimeControlId,
   type TriggeredTileEvent,
-  type WardShield,
 } from './types/chess';
 import {
   appendGameHistory,
@@ -92,6 +85,15 @@ import {
   resetPlayerStats,
   type PlayerStats,
 } from './utils/stats';
+import {
+  clearSavedBotMatch,
+  hasSeenIntro,
+  loadPrefs,
+  loadSavedBotMatch,
+  markIntroSeen,
+  persistBotMatchState,
+  savePrefs,
+} from './utils/storage';
 import {
   ServerlessP2PClient,
   type P2PConnectionStatus,
@@ -120,251 +122,10 @@ interface DealingState {
   placedInBatch: number;
   activeIndex: number;
   isStamping: boolean;
+  isMidMatch: boolean;
 }
 
-const PREFS_KEY = 'gambit_prefs_v2';
-const LEGACY_PREFS_KEY = 'gambit_prefs_v1';
-
-interface StoredPrefs {
-  themeId: BoardThemeId;
-  pieceStyle: PieceStyleId;
-  darkMode: boolean;
-  soundOn: boolean;
-  showArrow: boolean;
-  boardSide: 'left' | 'right';
-  botId: string;
-}
-
-function loadPrefs(): StoredPrefs {
-  try {
-    const raw = localStorage.getItem(PREFS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<StoredPrefs>;
-      return {
-        themeId: parsed.themeId && BOARD_THEMES[parsed.themeId] ? parsed.themeId : 'nordic',
-        pieceStyle: parsed.pieceStyle === 'staunton' ? 'staunton' : 'architectural',
-        darkMode: parsed.darkMode !== false,
-        soundOn: parsed.soundOn !== false,
-        showArrow: parsed.showArrow !== false,
-        boardSide: parsed.boardSide === 'left' ? 'left' : 'right',
-        botId: parsed.botId || 'club-1200',
-      };
-    }
-    const legacyRaw = localStorage.getItem(LEGACY_PREFS_KEY);
-    if (legacyRaw) {
-      const parsed = JSON.parse(legacyRaw) as Partial<StoredPrefs>;
-      return {
-        themeId: parsed.themeId && BOARD_THEMES[parsed.themeId] ? parsed.themeId : 'nordic',
-        pieceStyle: parsed.pieceStyle === 'staunton' ? 'staunton' : 'architectural',
-        darkMode: true,
-        soundOn: parsed.soundOn !== false,
-        showArrow: parsed.showArrow !== false,
-        boardSide: 'right',
-        botId: parsed.botId || 'club-1200',
-      };
-    }
-  } catch {
-    // ignore
-  }
-  return {
-    themeId: 'nordic',
-    pieceStyle: 'architectural',
-    darkMode: true,
-    soundOn: true,
-    showArrow: true,
-    boardSide: 'right',
-    botId: 'club-1200',
-  };
-}
-
-const SAVED_BOT_GAME_KEY = 'chaos_chess_saved_bot_game_v1';
-const INTRO_SEEN_KEY = 'chaos_chess_intro_seen_v1';
-
-function hasSeenIntro(): boolean {
-  try {
-    return localStorage.getItem(INTRO_SEEN_KEY) === '1';
-  } catch {
-    return true;
-  }
-}
-
-function markIntroSeen() {
-  try {
-    localStorage.setItem(INTRO_SEEN_KEY, '1');
-  } catch {
-    // ignore storage errors
-  }
-}
-
-interface SavedBotMatch {
-  v: 1;
-  savedAt: number;
-  config: MatchConfig;
-  timeline: Snapshot[];
-  clocks: { w: number; b: number } | null;
-  orientation: Color;
-}
-
-function clearSavedBotMatch() {
-  try {
-    localStorage.removeItem(SAVED_BOT_GAME_KEY);
-  } catch {
-    // ignore storage errors
-  }
-}
-
-function persistBotMatchState(state: {
-  config: MatchConfig;
-  timeline: Snapshot[];
-  clocks: { w: number; b: number } | null;
-  orientation: Color;
-  gameState: GameState;
-  isArchivedReview: boolean;
-}) {
-  if (state.isArchivedReview) return;
-  if (state.config.mode !== 'bot') return;
-  if (state.gameState !== 'PLAYING' || state.timeline.length <= 1) {
-    clearSavedBotMatch();
-    return;
-  }
-  try {
-    const payload: SavedBotMatch = {
-      v: 1,
-      savedAt: Date.now(),
-      config: state.config,
-      timeline: state.timeline,
-      clocks: state.clocks,
-      orientation: state.orientation,
-    };
-    localStorage.setItem(SAVED_BOT_GAME_KEY, JSON.stringify(payload));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-function loadSavedBotMatch(): SavedBotMatch | null {
-  try {
-    if (typeof window !== 'undefined' && decodeDuelFromHash(window.location.hash)) {
-      return null;
-    }
-    const raw = localStorage.getItem(SAVED_BOT_GAME_KEY);
-    if (!raw) return null;
-
-    const parsed = JSON.parse(raw) as Partial<SavedBotMatch>;
-    if (
-      parsed?.v !== 1 ||
-      !parsed.config ||
-      parsed.config.mode !== 'bot' ||
-      !Array.isArray(parsed.timeline) ||
-      parsed.timeline.length <= 1
-    ) {
-      clearSavedBotMatch();
-      return null;
-    }
-
-    const sanitizedTimeline: Snapshot[] = [];
-    for (const snap of parsed.timeline) {
-      if (!snap || typeof snap.fen !== 'string') {
-        clearSavedBotMatch();
-        return null;
-      }
-      sanitizedTimeline.push({
-        fen: snap.fen,
-        traps: Array.isArray(snap.traps) ? snap.traps : [],
-        stasisLock: snap.stasisLock ?? null,
-        wards: Array.isArray(snap.wards) ? snap.wards : [],
-        lineBarrier: snap.lineBarrier ?? null,
-        shadowCloak: snap.shadowCloak ?? null,
-        chosenOne: snap.chosenOne ?? null,
-        poisonedPieces: Array.isArray(snap.poisonedPieces) ? snap.poisonedPieces : [],
-        lastMove: snap.lastMove ?? null,
-        moves: Array.isArray(snap.moves) ? snap.moves : [],
-        uciTokens: Array.isArray(snap.uciTokens) ? snap.uciTokens : [],
-        events: Array.isArray(snap.events) ? snap.events : [],
-      });
-    }
-
-    const latestSnap = sanitizedTimeline[sanitizedTimeline.length - 1];
-    const checkBoard = new Chess(latestSnap.fen);
-    if (checkBoard.isGameOver()) {
-      clearSavedBotMatch();
-      return null;
-    }
-
-    const rawCfg = parsed.config;
-    const validCardIds = Array.isArray(rawCfg.enabledCardIds)
-      ? rawCfg.enabledCardIds.filter((id): id is TileEffectId => id in TILE_EFFECTS)
-      : [];
-    const timeControl: TimeControlId =
-      rawCfg.timeControl && rawCfg.timeControl in TIME_CONTROLS ? rawCfg.timeControl : 'untimed';
-    const playerColor: Color = rawCfg.playerColor === 'b' ? 'b' : 'w';
-
-    const sanitizedConfig: MatchConfig = {
-      mode: 'bot',
-      botId: typeof rawCfg.botId === 'string' && rawCfg.botId ? rawCfg.botId : 'club-1200',
-      playerColor,
-      autoFlipLocal: Boolean(rawCfg.autoFlipLocal),
-      cardsEnabled: Boolean(rawCfg.cardsEnabled),
-      cardVisibility: rawCfg.cardVisibility === 'revealed' ? 'revealed' : 'hidden',
-      enabledCardIds: validCardIds.length > 0 ? validCardIds : [...ALL_TILE_EFFECT_IDS],
-      cardCount:
-        typeof rawCfg.cardCount === 'number' && Number.isFinite(rawCfg.cardCount)
-          ? Math.max(2, Math.min(16, Math.round(rawCfg.cardCount)))
-          : 4,
-      midMatchDrops: Boolean(rawCfg.midMatchDrops),
-      timeControl,
-      seed: typeof rawCfg.seed === 'string' && rawCfg.seed ? rawCfg.seed : generateSeed(),
-    };
-
-    const tc = TIME_CONTROLS[timeControl] ?? TIME_CONTROLS.untimed;
-    let clocks: { w: number; b: number } | null = null;
-    if (tc.initialMs > 0) {
-      if (
-        parsed.clocks &&
-        typeof parsed.clocks.w === 'number' &&
-        typeof parsed.clocks.b === 'number' &&
-        parsed.clocks.w > 0 &&
-        parsed.clocks.b > 0
-      ) {
-        clocks = { w: parsed.clocks.w, b: parsed.clocks.b };
-      } else {
-        clocks = { w: tc.initialMs, b: tc.initialMs };
-      }
-    }
-
-    const orientation: Color =
-      parsed.orientation === 'w' || parsed.orientation === 'b' ? parsed.orientation : playerColor;
-
-    return {
-      v: 1,
-      savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
-      config: sanitizedConfig,
-      timeline: sanitizedTimeline,
-      clocks,
-      orientation,
-    };
-  } catch {
-    clearSavedBotMatch();
-    return null;
-  }
-}
-
-function makeInitialSnapshot(traps: BoardTrap[]): Snapshot {
-  return {
-    fen: new Chess().fen(),
-    traps,
-    stasisLock: null,
-    wards: [],
-    lineBarrier: null,
-    shadowCloak: null,
-    chosenOne: null,
-    poisonedPieces: [],
-    lastMove: null,
-    moves: [],
-    uciTokens: [],
-    events: [],
-  };
-}
+// Persistence, schema migrations, and initial snapshot helpers live in ./utils/storage and ./engine/matchRules
 
 function formatClock(ms: number): string {
   const clamped = Math.max(0, ms);
@@ -456,7 +217,10 @@ export default function App() {
 
   // Complete move timeline (index 0 = starting position, last index = live game state)
   const [timeline, setTimeline] = useState<Snapshot[]>(
-    () => restoredMatch?.timeline ?? [makeInitialSnapshot([])]
+    () =>
+      restoredMatch?.timeline ?? [
+        makeInitialSnapshot([], undefined, createInitialBossState(initialPrefs.botId, 'w')),
+      ]
   );
   const [viewPly, setViewPly] = useState<number>(() =>
     restoredMatch ? restoredMatch.timeline.length - 1 : 0
@@ -476,6 +240,8 @@ export default function App() {
 
   const [activeReveal, setActiveReveal] = useState<TriggeredTileEvent | null>(null);
   const [expandedEffect, setExpandedEffect] = useState<boolean>(false);
+  const [activeBossEvent, setActiveBossEvent] = useState<BossAbilityEvent | null>(null);
+  const [expandedBoss, setExpandedBoss] = useState<boolean>(false);
   const [activeAnimation, setActiveAnimation] = useState<TriggeredTileEvent | null>(null);
   const [activeKills, setActiveKills] = useState<PieceKillEvent[]>([]);
   const [gmReactionId, setGmReactionId] = useState<string | null>(null);
@@ -486,7 +252,9 @@ export default function App() {
     placedInBatch: 0,
     activeIndex: -1,
     isStamping: false,
+    isMidMatch: false,
   });
+  const [recentDroppedSquares, setRecentDroppedSquares] = useState<Square[]>([]);
   const dealTimersRef = useRef<number[]>([]);
   const moveListRef = useRef<HTMLDivElement | null>(null);
   const [statusHint, setStatusHint] = useState<string | null>(() => {
@@ -507,20 +275,15 @@ export default function App() {
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
     soundEngine.enabled = soundOn;
-    try {
-      const data: StoredPrefs = {
-        themeId: boardThemeId,
-        pieceStyle,
-        darkMode,
-        soundOn,
-        showArrow,
-        boardSide,
-        botId: config.botId,
-      };
-      localStorage.setItem(PREFS_KEY, JSON.stringify(data));
-    } catch {
-      // ignore storage quota
-    }
+    savePrefs({
+      themeId: boardThemeId,
+      pieceStyle,
+      darkMode,
+      soundOn,
+      showArrow,
+      boardSide,
+      botId: config.botId,
+    });
   }, [darkMode, boardThemeId, pieceStyle, soundOn, showArrow, boardSide, config.botId]);
 
   // Keep latest match state in a ref so unload/background listeners always flush live clocks
@@ -667,13 +430,21 @@ export default function App() {
     let winnerColor: Color | null = null;
     let resultLabel = 'Match complete';
 
+    const isLiveCheckmate = isChaosCheckmate(liveChess, {
+      stasisLock: liveSnap.stasisLock,
+      lineBarrier: liveSnap.lineBarrier,
+      shadowCloak: liveSnap.shadowCloak,
+      chosenOne: liveSnap.chosenOne,
+      wards: liveSnap.wards,
+    });
+
     if (timedOutBy) {
       winnerColor = timedOutBy === 'w' ? 'b' : 'w';
       resultLabel = `${winnerColor === 'w' ? 'White' : 'Black'} wins on time`;
     } else if (resignedBy) {
       winnerColor = resignedBy === 'w' ? 'b' : 'w';
       resultLabel = `${winnerColor === 'w' ? 'White' : 'Black'} wins by resignation`;
-    } else if (liveChess.isCheckmate()) {
+    } else if (isLiveCheckmate) {
       winnerColor = currentTurn === 'w' ? 'b' : 'w';
       resultLabel = `Checkmate — ${winnerColor === 'w' ? 'White' : 'Black'} wins`;
     } else if (liveChess.isStalemate()) {
@@ -720,7 +491,11 @@ export default function App() {
         : config.mode === 'link'
           ? 'Link Duel'
           : 'Live Opponent';
-    const opponentSub = bot ? `${bot.elo}` : undefined;
+    const opponentSub = bot
+      ? bot.isBoss
+        ? (bot.boss?.title ?? 'Boss')
+        : `${bot.elo}`
+      : undefined;
 
     const savedRecord: SavedGameRecord = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -751,8 +526,7 @@ export default function App() {
     isArchivedReview,
     liveChess,
     livePly,
-    liveSnap.events.length,
-    liveSnap.moves,
+    liveSnap,
     p2pMyColor,
     resignedBy,
     timedOutBy,
@@ -784,12 +558,19 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeTab, livePly]);
 
-  // Clear transient status hint (pause timer while splash/intro covers screen)
+  // Clear transient status hint (pause timer while splash/intro or mid-match glove drop is active)
   useEffect(() => {
-    if (!statusHint || showSplash || showIntro) return;
-    const t = window.setTimeout(() => setStatusHint(null), 3200);
+    if (!statusHint || showSplash || showIntro || dealingState.active) return;
+    const t = window.setTimeout(() => setStatusHint(null), 3800);
     return () => window.clearTimeout(t);
-  }, [showIntro, showSplash, statusHint]);
+  }, [dealingState.active, showIntro, showSplash, statusHint]);
+
+  // Keep newly dropped mid-match tile squares highlighted for a few seconds after the gloves finish
+  useEffect(() => {
+    if (recentDroppedSquares.length === 0 || dealingState.active) return;
+    const t = window.setTimeout(() => setRecentDroppedSquares([]), 3400);
+    return () => window.clearTimeout(t);
+  }, [dealingState.active, recentDroppedSquares]);
 
   // Auto-dismiss triggered tile reveal banner after 6.5s (pauses while expanded so user can read comfortably)
   useEffect(() => {
@@ -797,6 +578,13 @@ export default function App() {
     const t = window.setTimeout(() => setActiveReveal(null), 6500);
     return () => window.clearTimeout(t);
   }, [activeReveal, expandedEffect]);
+
+  // Auto-dismiss live Boss ability callout after 7s unless dossier is expanded
+  useEffect(() => {
+    if (!activeBossEvent || expandedBoss) return;
+    const t = window.setTimeout(() => setActiveBossEvent(null), 7000);
+    return () => window.clearTimeout(t);
+  }, [activeBossEvent, expandedBoss]);
 
   // Auto-clear square animation overlay after animation finishes (False Floor runs longer for visibility)
   useEffect(() => {
@@ -832,7 +620,7 @@ export default function App() {
   }, [clearDealTimers]);
 
   const runDealingChoreography = useCallback(
-    (batchTiles: BoardTrap[], baseVisibleCount: number) => {
+    (batchTiles: BoardTrap[], baseVisibleCount: number, isMidMatch = false) => {
       clearDealTimers();
 
       const prefersReducedMotion =
@@ -847,14 +635,16 @@ export default function App() {
           placedInBatch: batchTiles.length,
           activeIndex: batchTiles.length,
           isStamping: false,
+          isMidMatch,
         });
         return;
       }
 
       const count = batchTiles.length;
-      const stepMs = count <= 4 ? 235 : count <= 8 ? 175 : 115;
-      const stampOffset = count >= 8 ? 60 : 95;
-      const liftOffset = count >= 8 ? 45 : 75;
+      const startOffset = isMidMatch ? 320 : 40;
+      const stepMs = isMidMatch ? 820 : count <= 4 ? 235 : count <= 8 ? 175 : 115;
+      const stampOffset = isMidMatch ? 360 : count >= 8 ? 60 : 95;
+      const liftOffset = isMidMatch ? 240 : count >= 8 ? 45 : 75;
 
       setDealingState({
         active: true,
@@ -863,10 +653,11 @@ export default function App() {
         placedInBatch: 0,
         activeIndex: -1,
         isStamping: false,
+        isMidMatch,
       });
 
       for (let i = 0; i < count; i++) {
-        const moveAt = 40 + i * stepMs;
+        const moveAt = startOffset + i * stepMs;
         const stampAt = moveAt + stampOffset;
         const liftAt = stampAt + liftOffset;
 
@@ -904,8 +695,8 @@ export default function App() {
         );
       }
 
-      const exitAt = 40 + count * stepMs + 50;
-      const doneAt = exitAt + 190;
+      const exitAt = startOffset + count * stepMs + (isMidMatch ? 420 : 50);
+      const doneAt = exitAt + (isMidMatch ? 340 : 190);
 
       dealTimersRef.current.push(
         window.setTimeout(() => {
@@ -934,10 +725,6 @@ export default function App() {
     [clearDealTimers]
   );
 
-  /**
-   * Executes a move cleanly on an explicit snapshot, applying Extra Life,
-   * Chosen One, Line Barrier, Shadow Cloak, and all 12 King-immune Tile Effects deterministically.
-   */
   const applyMoveToState = useCallback(
     (
       state: Snapshot,
@@ -945,590 +732,7 @@ export default function App() {
       to: Square,
       promotion: PieceSymbol | undefined,
       matchCfg: MatchConfig
-    ): {
-      ok: boolean;
-      next?: Snapshot & {
-        triggeredEvent: TriggeredTileEvent | null;
-        kills: PieceKillEvent[];
-        droppedTiles: BoardTrap[];
-        sound: 'move' | 'capture' | 'check' | 'tile' | 'gameover';
-        isGameOver: boolean;
-      };
-    } => {
-      const board = new Chess(state.fen);
-      const movingColor = board.turn();
-      const oppColor: Color = movingColor === 'w' ? 'b' : 'w';
-      const targetPiece = board.get(to);
-      const nextPly = state.moves.length + 1;
-
-      const legalMoves = getChaosLegalMoves(board, {
-        stasisLock: state.stasisLock,
-        lineBarrier: state.lineBarrier,
-        shadowCloak: state.shadowCloak,
-        chosenOne: state.chosenOne,
-      });
-
-      const matching = legalMoves.find(
-        (m) =>
-          m.from === from &&
-          m.to === to &&
-          (!m.promotion || m.promotion === (promotion || 'q'))
-      );
-      if (!matching) {
-        return { ok: false };
-      }
-
-      const pieceNames: Record<PieceSymbol, string> = {
-        p: 'Pawn',
-        n: 'Knight',
-        b: 'Bishop',
-        r: 'Rook',
-        q: 'Queen',
-        k: 'King',
-      };
-
-      const nextBarrierBase =
-        state.lineBarrier && nextPly >= state.lineBarrier.expiresAfterPly
-          ? null
-          : state.lineBarrier;
-      const nextCloakBase =
-        state.shadowCloak && nextPly >= state.shadowCloak.expiresAfterPly
-          ? null
-          : state.shadowCloak;
-      const nextChosenBase =
-        state.chosenOne &&
-        (state.chosenOne.color === movingColor || nextPly >= state.chosenOne.expiresAfterPly)
-          ? null
-          : state.chosenOne;
-
-      // Check Extra Life interception on enemy capture
-      const wardIndex = state.wards.findIndex(
-        (w) => w.square === to && targetPiece && w.color === targetPiece.color
-      );
-      if (wardIndex !== -1) {
-        let nextWards = state.wards.filter((_, idx) => idx !== wardIndex);
-        const nextFen = flipFenTurn(board.fen(), oppColor);
-        board.load(nextFen);
-        let nextLock =
-          state.stasisLock && nextPly >= state.stasisLock.expiresAfterPly
-            ? null
-            : state.stasisLock;
-        let nextCloak = nextCloakBase;
-        let nextChosen = nextChosenBase;
-
-        const record: MoveRecord = {
-          san: `${matching.piece === 'p' ? '' : matching.piece.toUpperCase()}×${to} (Life)`,
-          from,
-          to,
-          color: movingColor,
-          piece: matching.piece,
-          wardBroken: true,
-        };
-        const evt: TriggeredTileEvent = {
-          id: `${nextPly}-extralife`,
-          cardId: 'aegis_ward',
-          square: to,
-          byColor: targetPiece ? targetPiece.color : oppColor,
-          piece: targetPiece ? targetPiece.type : matching.piece,
-          wardBroken: true,
-          outcomeText: `Extra Life on ${to} absorbed the capture and shattered!`,
-          ply: nextPly,
-        };
-
-        // Tick existing poisons belonging to the player whose turn just ended
-        const nextPoisoned: PoisonCurse[] = [];
-        const poisonNotes: string[] = [];
-        const bounceKills: PieceKillEvent[] = [];
-        for (const curse of state.poisonedPieces) {
-          const occupant = board.get(curse.square);
-          if (!occupant || occupant.color !== curse.color || occupant.type === 'k') continue;
-          if (curse.color !== movingColor) {
-            nextPoisoned.push(curse);
-            continue;
-          }
-          const remaining = curse.turnsRemaining - 1;
-          if (remaining > 0) {
-            nextPoisoned.push({ ...curse, turnsRemaining: remaining });
-          } else {
-            const lifeIdx = nextWards.findIndex(
-              (w) => w.square === curse.square && w.color === curse.color
-            );
-            if (lifeIdx !== -1) {
-              nextWards = nextWards.filter((_, idx) => idx !== lifeIdx);
-              poisonNotes.push(
-                `Extra Life on ${curse.square} shattered to cure the ${pieceNames[occupant.type]} of Poison!`
-              );
-            } else {
-              const perished = applyPoisonPerish(board, curse.square, curse.color);
-              if (perished) {
-                if (nextLock?.square === curse.square) nextLock = null;
-                if (nextCloak?.square === curse.square) nextCloak = null;
-                if (nextChosen?.square === curse.square) nextChosen = null;
-                bounceKills.push({
-                  id: `${nextPly}-kill-poison-${curse.square}-${Date.now()}`,
-                  square: curse.square,
-                  piece: perished,
-                  color: curse.color,
-                  style: pickRandomKillStyle(),
-                });
-                poisonNotes.push(
-                  `Poison claimed the ${pieceNames[perished]} on ${curse.square} after 3 turns!`
-                );
-              } else {
-                nextPoisoned.push({ ...curse, turnsRemaining: 1 });
-              }
-            }
-          }
-        }
-        if (poisonNotes.length > 0) {
-          evt.outcomeText = `${evt.outcomeText} ${poisonNotes.join(' ')}`;
-        }
-
-        const isOverAfterBounce = board.isGameOver();
-
-        return {
-          ok: true,
-          next: {
-            fen: board.fen(),
-            traps: state.traps,
-            stasisLock: nextLock,
-            wards: nextWards,
-            lineBarrier: nextBarrierBase,
-            shadowCloak: nextCloak,
-            chosenOne: nextChosen,
-            poisonedPieces: nextPoisoned,
-            moves: [...state.moves, record],
-            uciTokens: [...state.uciTokens, `ward:${from}${to}`],
-            events: [evt, ...state.events],
-            lastMove: { from, to },
-            triggeredEvent: evt,
-            kills: bounceKills,
-            droppedTiles: [],
-            sound: isOverAfterBounce ? 'gameover' : 'tile',
-            isGameOver: isOverAfterBounce,
-          },
-        };
-      }
-
-      // Execute either Chosen One Queen-ray move or standard chess.js move
-      let executed: {
-        piece: PieceSymbol;
-        captured?: PieceSymbol;
-        promotion?: PieceSymbol;
-        san: string;
-        isEnPassant?: boolean;
-      } | null = null;
-
-      if (matching.isChosenOneMove) {
-        executed = executeChosenOneMove(board, from, to, promotion);
-      } else {
-        const std = board.move({
-          from,
-          to,
-          promotion: matching.promotion ? promotion || 'q' : undefined,
-        });
-        if (std) {
-          executed = {
-            piece: std.piece,
-            captured: std.captured,
-            promotion: std.promotion,
-            san: std.san,
-            isEnPassant: std.flags.includes('e'),
-          };
-        }
-      }
-
-      if (!executed) return { ok: false };
-
-      const kills: PieceKillEvent[] = [];
-      if (executed.captured) {
-        const capturedSquare = (
-          executed.isEnPassant ? `${to[0]}${from[1]}` : to
-        ) as Square;
-        kills.push({
-          id: `${nextPly}-kill-cap-${capturedSquare}-${Date.now()}`,
-          square: capturedSquare,
-          piece: executed.captured,
-          color: oppColor,
-          style: pickRandomKillStyle(),
-        });
-      }
-
-      let nextWards = state.wards
-        .filter((w) => w.square !== to)
-        .map((w) => (w.square === from ? { ...w, square: to } : w));
-
-      let existingPoisons: PoisonCurse[] = state.poisonedPieces
-        .filter((p) => p.square !== to)
-        .map((p) => (p.square === from ? { ...p, square: to } : p));
-      let newlyAppliedPoison: PoisonCurse | null = null;
-
-      let nextLock =
-        state.stasisLock && nextPly >= state.stasisLock.expiresAfterPly
-          ? null
-          : state.stasisLock;
-      if (nextLock && nextLock.square === to) {
-        nextLock = null;
-      }
-
-      let nextLineBarrier = nextBarrierBase;
-      let nextShadowCloak = nextCloakBase;
-      if (nextShadowCloak && nextShadowCloak.square === from) {
-        nextShadowCloak = { ...nextShadowCloak, square: to };
-      }
-      let nextChosenOne = nextChosenBase;
-      if (nextChosenOne && nextChosenOne.square === to) {
-        nextChosenOne = null;
-      }
-
-      let nextTraps = state.traps;
-      let triggeredEvent: TriggeredTileEvent | null = null;
-      let sound: 'move' | 'capture' | 'check' | 'tile' | 'gameover' = executed.captured
-        ? 'capture'
-        : 'move';
-
-      // Kings are completely immune to Tile Effects (stepping with a King leaves the tile untouched)
-      if (matchCfg.cardsEnabled && executed.piece !== 'k') {
-        const trapIdx = state.traps.findIndex((t) => t.square === to && !t.triggered);
-        if (trapIdx !== -1) {
-          const trap = state.traps[trapIdx];
-          nextTraps = state.traps.map((t, i) =>
-            i === trapIdx ? { ...t, triggered: true, triggeredBy: movingColor } : t
-          );
-
-          const tileDef = TILE_EFFECTS[trap.cardId];
-          const extraLifeIdx = nextWards.findIndex(
-            (w) => w.square === to && w.color === movingColor
-          );
-
-          // Extra Life absorbs any Tile Hazard!
-          if (tileDef.kind === 'hazard' && extraLifeIdx !== -1) {
-            nextWards = nextWards.filter((_, idx) => idx !== extraLifeIdx);
-            triggeredEvent = {
-              id: `${nextPly}-life-block-${Date.now()}`,
-              cardId: trap.cardId,
-              square: to,
-              byColor: movingColor,
-              piece: executed.piece,
-              wardBroken: true,
-              hazardBlockedByExtraLife: true,
-              outcomeText: `Extra Life shattered to save the ${pieceNames[executed.piece]} from ${tileDef.name}!`,
-              ply: nextPly,
-            };
-            sound = 'tile';
-          } else {
-            let outcomeText = tileDef.summary;
-            let secondarySquare: Square | undefined;
-            let resultPiece: PieceSymbol | undefined;
-            let barrierAxis: 'file' | 'rank' | undefined;
-            let barrierTarget: string | undefined;
-            let fizzled = false;
-
-            if (trap.cardId === 'false_floor') {
-              const dropped = applyFalseFloor(board, to, movingColor, executed.piece);
-              if (dropped) {
-                nextWards = nextWards.filter((w) => w.square !== to);
-                existingPoisons = existingPoisons.filter((p) => p.square !== to);
-                outcomeText = `False Floor collapsed! The ${pieceNames[executed.piece]} fell through the board and was lost.`;
-              } else {
-                fizzled = true;
-                outcomeText = `False Floor crumbled, but the ${pieceNames[executed.piece]} clung to the ledge to shield its King.`;
-              }
-            } else if (trap.cardId === 'line_barrier') {
-              const axis = pickLineBarrierAxis(`${matchCfg.seed}:barrier:${nextPly}:${to}`);
-              const target = axis === 'file' ? to[0] : to[1];
-              barrierAxis = axis;
-              barrierTarget = target;
-              nextLineBarrier = {
-                axis,
-                target,
-                blockedColor: oppColor,
-                expiresAfterPly: nextPly + 1,
-              };
-              const lineDesc = axis === 'file' ? `file ${target.toUpperCase()}` : `rank ${target}`;
-              outcomeText = `Line Barrier sealed ${lineDesc}—enemy pieces cannot land along it next turn!`;
-            } else if (trap.cardId === 'chosen_one') {
-              if (executed.piece === 'q') {
-                nextWards = [
-                  ...nextWards.filter((w) => w.square !== to),
-                  { square: to, color: movingColor },
-                ];
-                outcomeText = `Chosen One blessed the Queen with an Extra Life shield!`;
-              } else {
-                nextChosenOne = {
-                  square: to,
-                  color: movingColor,
-                  expiresAfterPly: nextPly + 2,
-                };
-                outcomeText = `Chosen One crowned the ${pieceNames[executed.piece]}—it moves like a Queen on its owner’s next turn!`;
-              }
-            } else if (trap.cardId === 'shadow_cloak') {
-              nextShadowCloak = {
-                square: to,
-                color: movingColor,
-                expiresAfterPly: nextPly + 1,
-              };
-              outcomeText = `Shadow Cloak veiled the ${pieceNames[executed.piece]}—enemy pieces cannot capture it next turn.`;
-            } else if (trap.cardId === 'tempo_surge') {
-              if (!board.inCheck() && !board.isGameOver()) {
-                const surgedFen = flipFenTurn(board.fen(), movingColor);
-                board.load(surgedFen);
-                outcomeText = `${movingColor === 'w' ? 'White' : 'Black'} triggered Tempo Surge and moves again!`;
-              } else {
-                fizzled = true;
-                outcomeText = `Tempo Surge fizzled while the opponent King is in check.`;
-              }
-            } else if (trap.cardId === 'stasis_snare') {
-              nextLock = {
-                square: to,
-                color: movingColor,
-                expiresAfterPly: nextPly + 2,
-              };
-              outcomeText = `Stasis Snare froze the ${pieceNames[executed.piece]} in place for its owner’s next turn.`;
-            } else if (trap.cardId === 'aegis_ward') {
-              nextWards = [
-                ...nextWards.filter((w) => w.square !== to),
-                { square: to, color: movingColor },
-              ];
-              outcomeText = `Extra Life shields the ${pieceNames[executed.piece]} against the next capture or Tile Hazard.`;
-            } else if (trap.cardId === 'phantom_warp') {
-              const dest = applyPhantomWarp(
-                board,
-                to,
-                movingColor,
-                executed.piece,
-                `${matchCfg.seed}:${nextPly}:${to}`
-              );
-              if (dest) {
-                secondarySquare = dest;
-                nextWards = nextWards.map((w) => (w.square === to ? { ...w, square: dest } : w));
-                existingPoisons = existingPoisons.map((p) =>
-                  p.square === to ? { ...p, square: dest } : p
-                );
-                outcomeText = `Phantom Warp pulled the ${pieceNames[executed.piece]} back to its home ranks.`;
-              } else {
-                fizzled = true;
-                outcomeText = `Phantom Warp flickered—no safe home square was open.`;
-              }
-            } else if (trap.cardId === 'shatter_hex') {
-              const res = applyShatterHex(board, to, movingColor, executed.piece);
-              if (res?.kind === 'demoted') {
-                resultPiece = res.newPiece;
-                outcomeText = `Shatter Hex cracked the ${pieceNames[executed.piece]} down into a ${pieceNames[res.newPiece]}!`;
-              } else if (res?.kind === 'pushed_back') {
-                secondarySquare = res.square;
-                nextWards = nextWards.map((w) =>
-                  w.square === to ? { ...w, square: res.square } : w
-                );
-                existingPoisons = existingPoisons.map((p) =>
-                  p.square === to ? { ...p, square: res.square } : p
-                );
-                outcomeText = `Shatter Hex knocked the Pawn back one rank!`;
-              } else {
-                fizzled = true;
-                outcomeText = `The ${pieceNames[executed.piece]} resisted Shatter Hex.`;
-              }
-            } else if (trap.cardId === 'poison_curse') {
-              existingPoisons = existingPoisons.filter((p) => p.square !== to);
-              newlyAppliedPoison = {
-                square: to,
-                color: movingColor,
-                turnsRemaining: 3,
-              };
-              outcomeText = `Poison infected the ${pieceNames[executed.piece]} on ${to}—it will perish at the end of 3 of its owner’s turns!`;
-            } else if (trap.cardId === 'pawn_ascension') {
-              const res = applyPawnAscension(board, to, movingColor, executed.piece);
-              if (res?.kind === 'upgraded') {
-                resultPiece = res.newPiece;
-                outcomeText = `Ascension upgraded the ${pieceNames[executed.piece]} into a ${pieceNames[res.newPiece]}!`;
-              } else if (res?.kind === 'warded') {
-                nextWards = [
-                  ...nextWards.filter((w) => w.square !== to),
-                  { square: to, color: movingColor },
-                ];
-                outcomeText = `Ascension granted an Extra Life to the ${pieceNames[executed.piece]}!`;
-              } else {
-                fizzled = true;
-                outcomeText = `Ascension could not transform the piece safely.`;
-              }
-            } else if (trap.cardId === 'reinforce') {
-              const spawnedSq = applyReinforce(
-                board,
-                to,
-                movingColor,
-                executed.piece,
-                `${matchCfg.seed}:reinf:${nextPly}:${to}`
-              );
-              if (spawnedSq) {
-                secondarySquare = spawnedSq;
-                outcomeText = `Reinforce rallied a fresh friendly Pawn onto the board!`;
-              } else {
-                fizzled = true;
-                outcomeText = `Reinforce found no open square to summon a Pawn.`;
-              }
-            }
-
-            triggeredEvent = {
-              id: `${nextPly}-${trap.cardId}-${Date.now()}`,
-              cardId: trap.cardId,
-              square: to,
-              secondarySquare,
-              byColor: movingColor,
-              piece: executed.piece,
-              resultPiece,
-              barrierAxis,
-              barrierTarget,
-              fizzled,
-              outcomeText,
-              ply: nextPly,
-            };
-            sound = 'tile';
-          }
-        }
-      }
-
-      // Tick existing Poison curses belonging to the moving player at the end of their turn
-      const tickedPoisons: PoisonCurse[] = [];
-      const poisonResolutionEvents: TriggeredTileEvent[] = [];
-
-      for (const curse of existingPoisons) {
-        const occupant = board.get(curse.square);
-        if (!occupant || occupant.color !== curse.color || occupant.type === 'k') {
-          continue;
-        }
-        if (curse.color !== movingColor) {
-          tickedPoisons.push(curse);
-          continue;
-        }
-
-        const remaining = curse.turnsRemaining - 1;
-        if (remaining > 0) {
-          tickedPoisons.push({ ...curse, turnsRemaining: remaining });
-        } else {
-          const extraLifeIdx = nextWards.findIndex(
-            (w) => w.square === curse.square && w.color === curse.color
-          );
-          if (extraLifeIdx !== -1) {
-            nextWards = nextWards.filter((_, idx) => idx !== extraLifeIdx);
-            poisonResolutionEvents.push({
-              id: `${nextPly}-poison-cured-${curse.square}-${Date.now()}`,
-              cardId: 'poison_curse',
-              square: curse.square,
-              byColor: curse.color,
-              piece: occupant.type,
-              wardBroken: true,
-              hazardBlockedByExtraLife: true,
-              outcomeText: `Extra Life on ${curse.square} shattered to cure the ${pieceNames[occupant.type]} of Poison!`,
-              ply: nextPly,
-            });
-            sound = 'tile';
-          } else {
-            const perished = applyPoisonPerish(board, curse.square, curse.color);
-            if (perished) {
-              if (nextLock?.square === curse.square) nextLock = null;
-              if (nextShadowCloak?.square === curse.square) nextShadowCloak = null;
-              if (nextChosenOne?.square === curse.square) nextChosenOne = null;
-              kills.push({
-                id: `${nextPly}-kill-poison-${curse.square}-${Date.now()}`,
-                square: curse.square,
-                piece: perished,
-                color: curse.color,
-                style: pickRandomKillStyle(),
-              });
-              poisonResolutionEvents.push({
-                id: `${nextPly}-poison-perish-${curse.square}-${Date.now()}`,
-                cardId: 'poison_curse',
-                square: curse.square,
-                byColor: curse.color,
-                piece: perished,
-                outcomeText: `Poison claimed the ${pieceNames[perished]} on ${curse.square} after 3 turns!`,
-                ply: nextPly,
-              });
-              sound = 'tile';
-            } else {
-              // Pinned protecting its King — stays cursed at 1 turn remaining until safe
-              tickedPoisons.push({ ...curse, turnsRemaining: 1 });
-            }
-          }
-        }
-      }
-
-      const nextPoisoned = newlyAppliedPoison
-        ? [...tickedPoisons, newlyAppliedPoison]
-        : tickedPoisons;
-
-      if (poisonResolutionEvents.length > 0) {
-        if (triggeredEvent) {
-          triggeredEvent = {
-            ...triggeredEvent,
-            outcomeText: `${triggeredEvent.outcomeText} ${poisonResolutionEvents
-              .map((e) => e.outcomeText)
-              .join(' ')}`,
-          };
-        } else {
-          triggeredEvent = poisonResolutionEvents[0];
-        }
-      }
-
-      const isOver = board.isGameOver();
-
-      // Game Master Mid-Match Drops every 10 full moves (ply 20, 40, 60...)
-      let droppedTiles: BoardTrap[] = [];
-      if (matchCfg.cardsEnabled && matchCfg.midMatchDrops && !isOver && nextPly > 0 && nextPly % 20 === 0) {
-        droppedTiles = generateMidMatchDrop(
-          matchCfg.seed,
-          nextPly,
-          nextTraps,
-          board,
-          matchCfg.enabledCardIds
-        );
-        if (droppedTiles.length > 0) {
-          nextTraps = [...nextTraps, ...droppedTiles];
-        }
-      }
-
-      if (isOver) {
-        sound = 'gameover';
-      } else if (board.inCheck() && sound !== 'tile') {
-        sound = 'check';
-      }
-
-      const record: MoveRecord = {
-        san: executed.san,
-        from,
-        to,
-        color: movingColor,
-        piece: executed.piece,
-        captured: executed.captured,
-        promotion: executed.promotion,
-        cardTriggered: triggeredEvent?.cardId,
-      };
-
-      const token = `${from}${to}${executed.promotion ? executed.promotion : ''}`;
-
-      return {
-        ok: true,
-        next: {
-          fen: board.fen(),
-          traps: nextTraps,
-          stasisLock: nextLock,
-          wards: nextWards,
-          lineBarrier: nextLineBarrier,
-          shadowCloak: nextShadowCloak,
-          chosenOne: nextChosenOne,
-          poisonedPieces: nextPoisoned,
-          moves: [...state.moves, record],
-          uciTokens: [...state.uciTokens, token],
-          events: triggeredEvent ? [triggeredEvent, ...state.events] : state.events,
-          lastMove: { from, to },
-          triggeredEvent,
-          kills,
-          droppedTiles,
-          sound,
-          isGameOver: isOver,
-        },
-      };
-    },
+    ) => applyChaosMove(state, from, to, promotion, matchCfg, { pickKillStyle: pickRandomKillStyle }),
     []
   );
 
@@ -1542,17 +746,33 @@ export default function App() {
         clearSavedBotMatch();
       }
 
-      const initialTraps = nextCfg.cardsEnabled
-        ? generateBoardTraps(nextCfg.seed, nextCfg.enabledCardIds, nextCfg.cardCount)
+      // Illusionist passive (Smoke & Mirrors): conceals all board tiles as hidden mysteries
+      const effectiveCfg: MatchConfig =
+        nextCfg.mode === 'bot' &&
+        nextCfg.botId === 'boss-illusionist' &&
+        nextCfg.cardsEnabled &&
+        nextCfg.cardVisibility !== 'hidden'
+          ? { ...nextCfg, cardVisibility: 'hidden' }
+          : nextCfg;
+
+      const initialTraps = effectiveCfg.cardsEnabled
+        ? generateBoardTraps(effectiveCfg.seed, effectiveCfg.enabledCardIds, effectiveCfg.cardCount)
         : [];
 
-      const tc = TIME_CONTROLS[nextCfg.timeControl] ?? TIME_CONTROLS.untimed;
+      const initialBossState =
+        effectiveCfg.mode === 'bot'
+          ? createInitialBossState(effectiveCfg.botId, effectiveCfg.playerColor)
+          : null;
 
-      setConfig(nextCfg);
-      setTimeline([makeInitialSnapshot(initialTraps)]);
+      const tc = TIME_CONTROLS[effectiveCfg.timeControl] ?? TIME_CONTROLS.untimed;
+
+      setConfig(effectiveCfg);
+      setTimeline([makeInitialSnapshot(initialTraps, undefined, initialBossState)]);
       setViewPly(0);
       setActiveReveal(null);
       setExpandedEffect(false);
+      setActiveBossEvent(null);
+      setExpandedBoss(false);
       setActiveAnimation(null);
       setActiveKills([]);
       setGmReactionId(null);
@@ -1562,15 +782,17 @@ export default function App() {
       setBotThinking(false);
       setClocks(tc.initialMs > 0 ? { w: tc.initialMs, b: tc.initialMs } : null);
       setGameState('PLAYING');
-      setOrientation(nextCfg.mode === 'local' ? 'w' : nextCfg.playerColor);
+      setOrientation(effectiveCfg.mode === 'local' ? 'w' : effectiveCfg.playerColor);
       setActiveTab('play');
 
-      if (nextCfg.mode !== 'link' && window.location.hash.includes('duel=')) {
+      if (effectiveCfg.mode !== 'link' && window.location.hash.includes('duel=')) {
         window.history.replaceState(null, '', window.location.pathname);
       }
 
-      if (nextCfg.cardsEnabled && initialTraps.length > 0) {
-        runDealingChoreography(initialTraps, 0);
+      setRecentDroppedSquares([]);
+
+      if (effectiveCfg.cardsEnabled && initialTraps.length > 0) {
+        runDealingChoreography(initialTraps, 0, false);
       } else {
         setDealingState({
           active: false,
@@ -1579,6 +801,7 @@ export default function App() {
           placedInBatch: 0,
           activeIndex: 0,
           isStamping: false,
+          isMidMatch: false,
         });
       }
     },
@@ -1604,38 +827,11 @@ export default function App() {
       seed: payload.seed,
     };
 
-    const initialTraps = matchCfg.cardsEnabled
-      ? generateBoardTraps(matchCfg.seed, matchCfg.enabledCardIds, matchCfg.cardCount)
-      : [];
-
-    const builtTimeline: Snapshot[] = [makeInitialSnapshot(initialTraps)];
-    let valid = true;
-
-    for (const token of payload.moves) {
-      const raw = token.startsWith('ward:') ? token.slice(5) : token;
-      const from = raw.slice(0, 2) as Square;
-      const to = raw.slice(2, 4) as Square;
-      const promo = raw.length === 5 ? (raw[4] as PieceSymbol) : undefined;
-      const res = applyMoveToState(builtTimeline[builtTimeline.length - 1], from, to, promo, matchCfg);
-      if (!res.ok || !res.next) {
-        valid = false;
-        break;
-      }
-      builtTimeline.push({
-        fen: res.next.fen,
-        traps: res.next.traps,
-        stasisLock: res.next.stasisLock,
-        wards: res.next.wards,
-        lineBarrier: res.next.lineBarrier,
-        shadowCloak: res.next.shadowCloak,
-        chosenOne: res.next.chosenOne,
-        poisonedPieces: res.next.poisonedPieces,
-        lastMove: res.next.lastMove,
-        moves: res.next.moves,
-        uciTokens: res.next.uciTokens,
-        events: res.next.events,
-      });
-    }
+    const { valid, timeline: builtTimeline, isGameOver } = replayDuelTokens(
+      payload.moves,
+      matchCfg,
+      { pickKillStyle: pickRandomKillStyle }
+    );
 
     if (!valid) {
       setStatusHint('Incoming duel link failed move-legality verification and was rejected.');
@@ -1648,8 +844,8 @@ export default function App() {
     setTimeline(builtTimeline);
     setViewPly(builtTimeline.length - 1);
     setOrientation(verifiedChess.turn());
-    setGameState(verifiedChess.isGameOver() ? 'GAME_OVER' : 'PLAYING');
-    setShowGameOverModal(verifiedChess.isGameOver());
+    setGameState(isGameOver ? 'GAME_OVER' : 'PLAYING');
+    setShowGameOverModal(isGameOver);
     setStatusHint(
       `Link Duel verified (${latest.moves.length} ${latest.moves.length === 1 ? 'move' : 'moves'}). ${verifiedChess.turn() === 'w' ? 'White' : 'Black'} to move.`
     );
@@ -1666,20 +862,7 @@ export default function App() {
       const res = applyMoveToState(currentLive, from, to, promotion, config);
       if (!res.ok || !res.next) return false;
 
-      const nextSnapshot: Snapshot = {
-        fen: res.next.fen,
-        traps: res.next.traps,
-        stasisLock: res.next.stasisLock,
-        wards: res.next.wards,
-        lineBarrier: res.next.lineBarrier,
-        shadowCloak: res.next.shadowCloak,
-        chosenOne: res.next.chosenOne,
-        poisonedPieces: res.next.poisonedPieces,
-        lastMove: res.next.lastMove,
-        moves: res.next.moves,
-        uciTokens: res.next.uciTokens,
-        events: res.next.events,
-      };
+      const nextSnapshot = extractSnapshot(res.next);
 
       const nextTimeline = [...timeline, nextSnapshot];
       setTimeline(nextTimeline);
@@ -1716,16 +899,34 @@ export default function App() {
         }
       }
 
+      if (res.next.bossEvent) {
+        setActiveBossEvent(res.next.bossEvent);
+      }
+
       if (res.next.droppedTiles.length > 0) {
         const baseCount = res.next.traps.length - res.next.droppedTiles.length;
-        runDealingChoreography(res.next.droppedTiles, baseCount);
-        setStatusHint('Game Master dropped 2 fresh mystery tiles onto the board.');
+        const droppedSquares = res.next.droppedTiles.map((t) => t.square);
+        const sqList = droppedSquares.join(' and ');
+        setRecentDroppedSquares(droppedSquares);
+        runDealingChoreography(res.next.droppedTiles, baseCount, true);
+        setStatusHint(
+          res.next.bossEvent?.abilityName === 'Living Chronicle'
+            ? `The Storywalker inscribed ${droppedSquares.length} Fate Tiles on ${sqList}.`
+            : `Game Master placed ${droppedSquares.length} new tiles on ${sqList}.`
+        );
+      } else {
+        setRecentDroppedSquares([]);
       }
 
       if (res.next.sound === 'gameover') soundEngine.playGameOver();
       else if (res.next.sound === 'tile' && res.next.triggeredEvent) {
         const def = TILE_EFFECTS[res.next.triggeredEvent.cardId];
         soundEngine.playTileEffect(res.next.triggeredEvent.cardId, def.kind === 'boon');
+      } else if (res.next.bossEvent) {
+        soundEngine.playTileEffect(
+          res.next.bossEvent.kind === 'signature' ? 'chosen_one' : 'shadow_cloak',
+          res.next.bossEvent.kind === 'signature'
+        );
       } else if (res.next.sound === 'check') soundEngine.playCheck();
       else if (res.next.sound === 'capture') soundEngine.playCapture();
       else soundEngine.playMove();
@@ -1859,23 +1060,40 @@ export default function App() {
     );
     const isBotDoubleTurn = Boolean(lastMoveRec && lastMoveRec.color === currentTurn);
 
-    // Extra breathing room after False Floor falls, tile triggers, captures/kills, and Tempo Surge double-turns
+    const lastMoveTriggeredBoss = Boolean(lastMoveRec?.bossTriggered);
+
+    // Extra breathing room after False Floor falls, tile triggers, boss abilities, captures/kills, and Tempo Surge double-turns
     const preDelayMs = lastWasFalseFloor
       ? 2300
       : isBotDoubleTurn
         ? 2100
         : lastMoveTriggeredTile
           ? 1850
-          : lastMoveRec?.captured
-            ? 1450
-            : liveSnap.moves.length === 0
-              ? 500
-              : 750;
+          : lastMoveTriggeredBoss
+            ? 1650
+            : lastMoveRec?.captured
+              ? 1450
+              : liveSnap.moves.length === 0
+                ? 500
+                : 750;
+
+    const hasBoardTiles = config.cardsEnabled || liveSnap.traps.length > 0;
+    const effectiveVisibility =
+      config.cardsEnabled ? config.cardVisibility : 'revealed';
 
     const revealedTraps =
-      config.cardsEnabled && config.cardVisibility === 'revealed'
+      hasBoardTiles && effectiveVisibility === 'revealed'
         ? liveSnap.traps.filter((t) => !t.triggered)
         : undefined;
+
+    const mysterySquares =
+      hasBoardTiles && effectiveVisibility === 'hidden'
+        ? liveSnap.traps.filter((t) => !t.triggered).map((t) => t.square)
+        : undefined;
+
+    const triggeredCardIds = hasBoardTiles
+      ? liveSnap.events.map((e) => e.cardId)
+      : undefined;
 
     const delayTimer = window.setTimeout(() => {
       if (cancelled) return;
@@ -1888,7 +1106,12 @@ export default function App() {
         shadowCloak: liveSnap.shadowCloak,
         chosenOne: liveSnap.chosenOne,
         revealedTraps,
+        mysterySquares,
+        enabledCardIds: hasBoardTiles ? config.enabledCardIds : undefined,
+        triggeredCardIds,
         wards: liveSnap.wards,
+        poisonedPieces: liveSnap.poisonedPieces,
+        isBonusTurn: isBotDoubleTurn,
       }).then((move) => {
         if (cancelled) return;
         setBotThinking(false);
@@ -1907,6 +1130,7 @@ export default function App() {
     commitMove,
     config.cardVisibility,
     config.cardsEnabled,
+    config.enabledCardIds,
     config.mode,
     config.playerColor,
     currentTurn,
@@ -1917,6 +1141,7 @@ export default function App() {
     liveSnap.fen,
     liveSnap.lineBarrier,
     liveSnap.moves,
+    liveSnap.poisonedPieces,
     liveSnap.shadowCloak,
     liveSnap.stasisLock,
     liveSnap.traps,
@@ -1946,11 +1171,14 @@ export default function App() {
 
   // Undo handler (pops 2 plies vs bot so it returns cleanly to player's turn)
   const handleUndo = () => {
-    if (config.mode === 'p2p' || livePly === 0 || botThinking) return;
-    const stepsBack =
-      config.mode === 'bot' && currentTurn === config.playerColor && livePly >= 2 ? 2 : 1;
-    const targetPly = Math.max(0, livePly - stepsBack);
-    setTimeline((prev) => prev.slice(0, targetPly + 1));
+    if (botThinking) return;
+    const { timeline: nextTimeline, targetPly, didUndo } = undoTimeline(timeline, {
+      mode: config.mode,
+      playerColor: config.playerColor,
+      currentTurn,
+    });
+    if (!didUndo) return;
+    setTimeline(nextTimeline);
     setViewPly(targetPly);
     setGameState('PLAYING');
     setShowGameOverModal(false);
@@ -1958,6 +1186,8 @@ export default function App() {
     setTimedOutBy(null);
     setActiveReveal(null);
     setExpandedEffect(false);
+    setActiveBossEvent(null);
+    setRecentDroppedSquares([]);
     setActiveKills([]);
   };
 
@@ -2029,6 +1259,8 @@ export default function App() {
       setViewPly(record.timeline.length - 1);
       setActiveReveal(null);
       setExpandedEffect(false);
+      setActiveBossEvent(null);
+      setExpandedBoss(false);
       setActiveAnimation(null);
       setActiveKills([]);
       setGmReactionId(null);
@@ -2039,6 +1271,7 @@ export default function App() {
       setClocks(null);
       setGameState('GAME_OVER');
       setOrientation(record.config.mode === 'local' ? 'w' : record.playerColor);
+      setRecentDroppedSquares([]);
       setDealingState({
         active: false,
         batchTiles: [],
@@ -2046,6 +1279,7 @@ export default function App() {
         placedInBatch: 0,
         activeIndex: 0,
         isStamping: false,
+        isMidMatch: false,
       });
       setStatusHint(
         `Reviewing saved match vs ${record.opponentName} (${record.resultLabel}). Use arrows or move list to step through.`
@@ -2127,7 +1361,14 @@ export default function App() {
         detail: `${resignedBy === 'w' ? 'White' : 'Black'} resigned after ${liveSnap.moves.length} moves.`,
       };
     }
-    if (liveChess.isCheckmate()) {
+    const isLiveCheckmate = isChaosCheckmate(liveChess, {
+      stasisLock: liveSnap.stasisLock,
+      lineBarrier: liveSnap.lineBarrier,
+      shadowCloak: liveSnap.shadowCloak,
+      chosenOne: liveSnap.chosenOne,
+      wards: liveSnap.wards,
+    });
+    if (isLiveCheckmate) {
       const winner = currentTurn === 'w' ? 'Black' : 'White';
       return {
         title: `Checkmate — ${winner} wins`,
@@ -2147,7 +1388,7 @@ export default function App() {
       return { title: 'Match drawn', detail: 'Ended under standard 50-move draw rules.' };
     }
     return { title: 'Match complete', detail: '' };
-  }, [currentTurn, liveChess, liveSnap.moves.length, resignedBy, timedOutBy]);
+  }, [currentTurn, liveChess, liveSnap, resignedBy, timedOutBy]);
 
   const viewedMoveLabel = useMemo(() => {
     if (clampedViewPly === 0) return 'Starting position';
@@ -2165,6 +1406,13 @@ export default function App() {
       if (side === config.playerColor) {
         const sideLabel = side === 'w' ? 'White' : 'Black';
         return { name: 'You', sub: sideLabel, shortSub: sideLabel };
+      }
+      if (activeBot.isBoss) {
+        return {
+          name: activeBot.name,
+          sub: activeBot.boss?.title ?? activeBot.tier,
+          shortSub: 'Boss',
+        };
       }
       return {
         name: activeBot.name,
@@ -2208,7 +1456,7 @@ export default function App() {
         <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
           <div
             className={`w-7 h-7 rounded-md flex items-center justify-center border shrink-0 transition-colors ${
-              isBotSide && activeBot.id === 'master-2100'
+              isBotSide && (activeBot.id === 'master-2100' || activeBot.isBoss)
                 ? 'bg-slate-900 border-slate-600'
                 : side === 'w'
                   ? 'bg-white border-slate-300 text-slate-900'
@@ -2292,14 +1540,19 @@ export default function App() {
     );
   };
 
+  const activeBossDef = useMemo(
+    () => (config.mode === 'bot' ? getBossDef(config.botId) : null),
+    [config.botId, config.mode]
+  );
+  const viewedBossState = viewedSnap.bossState ?? null;
+
   const hasActiveBoardStatus =
-    config.cardsEnabled &&
-    (viewedSnap.wards.length > 0 ||
-      viewedSnap.poisonedPieces.length > 0 ||
-      Boolean(viewedSnap.chosenOne) ||
-      Boolean(viewedSnap.shadowCloak) ||
-      Boolean(viewedSnap.lineBarrier) ||
-      Boolean(viewedSnap.stasisLock));
+    viewedSnap.wards.length > 0 ||
+    viewedSnap.poisonedPieces.length > 0 ||
+    Boolean(viewedSnap.chosenOne) ||
+    Boolean(viewedSnap.shadowCloak) ||
+    Boolean(viewedSnap.lineBarrier) ||
+    Boolean(viewedSnap.stasisLock);
 
   const reviewedMoveEvent =
     isReviewingHistory || isArchivedReview
@@ -2307,16 +1560,40 @@ export default function App() {
       : null;
   const latestTileEvent = viewedSnap.events[0] ?? null;
 
+  const reviewedBossEvent =
+    isReviewingHistory || isArchivedReview
+      ? (viewedSnap.bossEvents ?? []).find((e) => e.ply === clampedViewPly) ?? null
+      : null;
+  const featuredBossEvent = reviewedBossEvent ?? (!isReviewingHistory ? activeBossEvent : null);
+
   const showDockTicker = Boolean(
-    reviewedMoveEvent || activeReveal || statusHint || hasActiveBoardStatus || config.cardsEnabled
+    featuredBossEvent ||
+      reviewedMoveEvent ||
+      activeReveal ||
+      statusHint ||
+      hasActiveBoardStatus ||
+      config.cardsEnabled ||
+      viewedSnap.traps.length > 0
   );
 
   // Paired move history rows for the Landscape sidebar interactive move log
   const movePairs = useMemo(() => {
     const pairs: Array<{
       moveNum: number;
-      white?: { san: string; ply: number; cardTriggered?: TileEffectId; wardBroken?: boolean };
-      black?: { san: string; ply: number; cardTriggered?: TileEffectId; wardBroken?: boolean };
+      white?: {
+        san: string;
+        ply: number;
+        cardTriggered?: TileEffectId;
+        wardBroken?: boolean;
+        bossTriggered?: string;
+      };
+      black?: {
+        san: string;
+        ply: number;
+        cardTriggered?: TileEffectId;
+        wardBroken?: boolean;
+        bossTriggered?: string;
+      };
     }> = [];
     for (let i = 0; i < liveSnap.moves.length; i += 2) {
       const w = liveSnap.moves[i];
@@ -2324,10 +1601,22 @@ export default function App() {
       pairs.push({
         moveNum: Math.floor(i / 2) + 1,
         white: w
-          ? { san: w.san, ply: i + 1, cardTriggered: w.cardTriggered, wardBroken: w.wardBroken }
+          ? {
+              san: w.san,
+              ply: i + 1,
+              cardTriggered: w.cardTriggered,
+              wardBroken: w.wardBroken,
+              bossTriggered: w.bossTriggered,
+            }
           : undefined,
         black: b
-          ? { san: b.san, ply: i + 2, cardTriggered: b.cardTriggered, wardBroken: b.wardBroken }
+          ? {
+              san: b.san,
+              ply: i + 2,
+              cardTriggered: b.cardTriggered,
+              wardBroken: b.wardBroken,
+              bossTriggered: b.bossTriggered,
+            }
           : undefined,
       });
     }
@@ -2423,24 +1712,141 @@ export default function App() {
       </div>
     ) : null;
 
+  const bossBannerTone = (bossId: BossId): string => {
+    switch (bossId) {
+      case 'boss-illusionist':
+        return 'bg-indigo-500/12 border border-indigo-500/35 text-slate-800 dark:text-slate-100';
+      case 'boss-storywalker':
+        return 'bg-amber-500/12 border border-amber-500/35 text-slate-800 dark:text-slate-100';
+      case 'boss-shapeshifter':
+        return 'bg-emerald-500/12 border border-emerald-500/35 text-slate-800 dark:text-slate-100';
+      case 'boss-overseer':
+        return 'bg-rose-500/12 border border-rose-500/35 text-slate-800 dark:text-slate-100';
+    }
+  };
+
+  const renderBossStrip = () => {
+    if (!activeBossDef) return null;
+    const charges = viewedBossState?.signatureChargesLeft ?? activeBossDef.signatureMaxCharges;
+    const maxCharges = activeBossDef.signatureMaxCharges;
+
+    return (
+      <div className="rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/75 dark:bg-slate-900/45 px-2 py-1 text-[11px] @[300px]:text-xs">
+        <button
+          type="button"
+          onClick={() => setExpandedBoss((v) => !v)}
+          aria-expanded={expandedBoss}
+          className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <div className="w-4 h-4 rounded bg-slate-900 border border-slate-700 flex items-center justify-center shrink-0">
+              <BotEmblem botId={activeBossDef.id} className="w-3 h-3" />
+            </div>
+            <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+              {activeBossDef.passiveName}
+            </span>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <span className="hidden @[315px]:inline font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+              {activeBossDef.signatureName} ·
+            </span>
+            <span className="font-mono tabular-nums text-[11px] font-medium text-slate-600 dark:text-slate-300">
+              {charges}/{maxCharges}
+            </span>
+            {expandedBoss ? (
+              <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+            )}
+          </div>
+        </button>
+
+        {expandedBoss && (
+          <div className="mt-1.5 pt-1.5 border-t border-slate-200/80 dark:border-slate-700/70 space-y-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+            <p>
+              <span className="font-semibold text-slate-900 dark:text-slate-100">
+                Passive · {activeBossDef.passiveName}:
+              </span>{' '}
+              {activeBossDef.passiveSummary}
+            </p>
+            <p>
+              <span className="font-semibold text-slate-900 dark:text-slate-100">
+                Signature · {activeBossDef.signatureName} ({charges}/{maxCharges}):
+              </span>{' '}
+              {activeBossDef.signatureSummary}
+            </p>
+            <p className="text-slate-500 dark:text-slate-400">
+              <span className="font-medium text-slate-700 dark:text-slate-200">
+                Trigger:
+              </span>{' '}
+              {activeBossDef.signatureCondition} ·{' '}
+              <span className="font-medium text-slate-700 dark:text-slate-200">
+                AI:
+              </span>{' '}
+              {activeBossDef.aiStyleName}
+            </p>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const renderDockTicker = () => {
     if (!showDockTicker) return null;
     const featuredEvent = reviewedMoveEvent ?? (!isReviewingHistory ? activeReveal : null);
     const featuredDef = featuredEvent ? TILE_EFFECTS[featuredEvent.cardId] : null;
     const latestDef = latestTileEvent ? TILE_EFFECTS[latestTileEvent.cardId] : null;
+    const hasSecondaryTicker = Boolean(
+      featuredEvent || statusHint || hasActiveBoardStatus || config.cardsEnabled || viewedSnap.traps.length > 0
+    );
 
     return (
-      <div
-        role="status"
-        aria-live="polite"
-        className={`rounded-lg px-2 py-1.5 text-[11px] @[300px]:text-xs transition-colors ${
-          featuredEvent
-            ? featuredEvent.hazardBlockedByExtraLife || featuredDef?.kind === 'boon'
-              ? 'bg-teal-500/12 border border-teal-500/35 text-slate-800 dark:text-slate-100 animate-subtle-pop'
-              : 'bg-rose-500/12 border border-rose-500/35 text-slate-800 dark:text-slate-100 animate-subtle-pop'
-            : 'bg-slate-100/80 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 text-slate-600 dark:text-slate-300'
-        }`}
-      >
+      <div role="status" aria-live="polite" className="space-y-1.5">
+        {featuredBossEvent && (
+          <div
+            className={`rounded-lg px-2 py-1.5 text-[11px] @[300px]:text-xs animate-subtle-pop ${bossBannerTone(
+              featuredBossEvent.bossId
+            )}`}
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              <div className="w-6 h-6 shrink-0 rounded bg-slate-900 border border-slate-700 flex items-center justify-center mt-0.5">
+                <BotEmblem botId={featuredBossEvent.bossId} className="w-4 h-4" />
+              </div>
+              <div className="flex-1 min-w-0 leading-snug">
+                <p>
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 mr-1.5">
+                    {featuredBossEvent.kind === 'signature' ? 'Signature' : 'Passive'}
+                  </span>
+                  <strong className="font-semibold text-slate-900 dark:text-white mr-1">
+                    {featuredBossEvent.abilityName}:
+                  </strong>
+                  <span>{featuredBossEvent.outcomeText}</span>
+                </p>
+              </div>
+              {!reviewedBossEvent && (
+                <button
+                  type="button"
+                  onClick={() => setActiveBossEvent(null)}
+                  className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0 cursor-pointer mt-0.5"
+                  aria-label="Dismiss boss alert"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {hasSecondaryTicker && (
+          <div
+            className={`rounded-lg px-2 py-1 text-[11px] @[300px]:text-xs transition-colors ${
+              featuredEvent
+                ? featuredEvent.hazardBlockedByExtraLife || featuredDef?.kind === 'boon'
+                  ? 'bg-teal-500/12 border border-teal-500/35 text-slate-800 dark:text-slate-100 animate-subtle-pop'
+                  : 'bg-rose-500/12 border border-rose-500/35 text-slate-800 dark:text-slate-100 animate-subtle-pop'
+                : 'bg-slate-100/80 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 text-slate-600 dark:text-slate-300'
+            }`}
+          >
         {featuredEvent && featuredDef ? (
           <div className="space-y-1">
             <div className="flex items-start gap-2 min-w-0">
@@ -2628,9 +2034,14 @@ export default function App() {
                 }`}
               >
                 <span className="font-medium text-slate-700 dark:text-slate-200 mr-1">
-                  Last tile · {latestDef.name}:
+                  {latestDef.name}:
                 </span>
-                <span>{latestTileEvent.outcomeText}</span>
+                <span>
+                  {latestTileEvent.outcomeText.replace(
+                    new RegExp(`^${latestDef.name}[!:]?\\s*`, 'i'),
+                    ''
+                  )}
+                </span>
               </p>
               <span className="text-slate-400 shrink-0">
                 {expandedEffect ? (
@@ -2652,9 +2063,12 @@ export default function App() {
         ) : (
           <div className="flex items-center justify-between gap-2 text-slate-500 dark:text-slate-400 leading-snug">
             <span className="truncate">
-              {remainingTrapsCount} {config.cardVisibility === 'hidden' ? 'mystery' : 'revealed'}{' '}
-              {remainingTrapsCount === 1 ? 'tile' : 'tiles'} armed · Kings immune
+              {!config.cardsEnabled && remainingTrapsCount > 0
+                ? `${remainingTrapsCount} Fate ${remainingTrapsCount === 1 ? 'tile' : 'tiles'} inscribed · Kings immune`
+                : `${remainingTrapsCount} ${config.cardVisibility === 'hidden' ? 'mystery' : 'revealed'} ${remainingTrapsCount === 1 ? 'tile' : 'tiles'} armed · Kings immune`}
             </span>
+          </div>
+        )}
           </div>
         )}
       </div>
@@ -2826,10 +2240,14 @@ export default function App() {
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
           )}
           <span className="hidden @[320px]:inline">
-            {config.cardsEnabled ? `Tiles (${remainingTrapsCount})` : 'Tiles: Off'}
+            {config.cardsEnabled
+              ? `Tiles (${remainingTrapsCount})`
+              : remainingTrapsCount > 0
+                ? `Fate (${remainingTrapsCount})`
+                : 'Tiles: Off'}
           </span>
           <span className="inline @[320px]:hidden">
-            {config.cardsEnabled ? `(${remainingTrapsCount})` : 'Off'}
+            {config.cardsEnabled || remainingTrapsCount > 0 ? `(${remainingTrapsCount})` : 'Off'}
           </span>
         </button>
       </div>
@@ -2976,17 +2394,18 @@ export default function App() {
         )}
 
         {activeTab === 'play' && (
-          <div
-            className={`min-h-full w-full max-w-[1320px] mx-auto px-2 sm:px-5 wide:px-5 py-1 sm:py-2 wide:py-2.5 flex flex-col items-center justify-center wide:gap-4 lg:gap-6 [--board-sq:min(calc(100dvh-72px),calc(100vw-324px),760px)] xl:[--board-sq:min(calc(100dvh-76px),calc(100vw-412px),800px)] ${
-              boardSide === 'right' ? 'wide:flex-row-reverse' : 'wide:flex-row'
-            }`}
-          >
+          <div className="h-full w-full [container-type:size] overflow-y-auto wide:overflow-hidden">
+            <div
+              className={`min-h-full w-full max-w-[1320px] mx-auto px-2 sm:px-5 wide:px-4 py-1 sm:py-2 wide:py-2 flex flex-col items-center justify-center wide:gap-4 lg:gap-6 [--board-sq:min(calc(100cqh-16px),calc(100cqw-344px),760px)] lg:[--board-sq:min(calc(100cqh-20px),calc(100cqw-392px),760px)] xl:[--board-sq:min(calc(100cqh-24px),calc(100cqw-432px),800px)] ${
+                boardSide === 'right' ? 'wide:flex-row-reverse' : 'wide:flex-row'
+              }`}
+            >
             {/* Primary Board Column: Full-height hero square in Landscape (wide:), balanced vertical stack in Portrait */}
             <div
               className={`w-full mx-auto wide:mx-0 flex flex-col wide:w-auto wide:max-w-none wide:shrink-0 ${
-                showDockTicker
-                  ? 'max-w-[min(100%,720px,calc(100dvh-180px))]'
-                  : 'max-w-[min(100%,720px,calc(100dvh-140px))]'
+                showDockTicker || activeBossDef
+                  ? 'max-w-[min(100%,720px,calc(100cqh-196px))]'
+                  : 'max-w-[min(100%,720px,calc(100cqh-146px))]'
               }`}
             >
               {/* Portrait-only Top Opponent Strip */}
@@ -3016,8 +2435,8 @@ export default function App() {
                           )
                         : viewedSnap.traps
                     }
-                    cardsEnabled={config.cardsEnabled}
-                    cardVisibility={config.cardVisibility}
+                    cardsEnabled={config.cardsEnabled || viewedSnap.traps.length > 0}
+                    cardVisibility={config.cardsEnabled ? config.cardVisibility : 'revealed'}
                     stasisLock={viewedSnap.stasisLock}
                     wards={viewedSnap.wards}
                     lineBarrier={viewedSnap.lineBarrier}
@@ -3032,10 +2451,13 @@ export default function App() {
                         ? {
                             tiles: dealingState.batchTiles,
                             activeIndex: dealingState.activeIndex,
+                            placedInBatch: dealingState.placedInBatch,
                             isStamping: dealingState.isStamping,
+                            isMidMatch: dealingState.isMidMatch,
                           }
                         : null
                     }
+                    recentDroppedSquares={isReviewingHistory ? [] : recentDroppedSquares}
                     onAttemptMove={(from, to, promo) => commitMove(from, to, promo)}
                     onStatusHint={setStatusHint}
                   />
@@ -3123,6 +2545,7 @@ export default function App() {
 
               {/* Portrait-only Compact Control Dock directly beneath "You" strip */}
               <div className="wide:hidden @container rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151921] px-2.5 py-2 space-y-1.5">
+                {renderBossStrip()}
                 {renderDockTicker()}
                 {renderPlaybackAndControls()}
               </div>
@@ -3131,16 +2554,17 @@ export default function App() {
             {/* Landscape-only Right Command Panel (matches board height flush top-to-bottom) */}
             <aside
               aria-label="Match panel"
-              className="hidden wide:flex flex-col w-[268px] lg:w-[308px] xl:w-[344px] h-[var(--board-sq)] shrink-0 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151921] shadow-lg"
+              className="hidden wide:flex flex-col w-[268px] lg:w-[308px] xl:w-[344px] h-[var(--board-sq)] shrink-0 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151921] shadow-lg overflow-hidden"
             >
               {/* 1. Top Opponent Strip */}
-              <div className="shrink-0 px-3 py-2 border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/35 rounded-t-xl">
+              <div className="shrink-0 px-2.5 py-1.5 border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/35">
                 {renderPlayerStrip(topColor)}
               </div>
 
-              {/* 2. Clickable / Expandable Tile Event & Active Effects Inspector */}
-              {showDockTicker && (
-                <div className="@container shrink-0 px-2.5 py-2 border-b border-slate-200/80 dark:border-slate-800">
+              {/* 2. Combined Boss Dossier & Tile Event Inspector (bounded height so Move Log & Bottom Strip never get crushed) */}
+              {(activeBossDef || showDockTicker) && (
+                <div className="@container shrink-0 max-h-[34%] overflow-y-auto px-2 py-1.5 border-b border-slate-200/80 dark:border-slate-800 space-y-1.5">
+                  {renderBossStrip()}
                   {renderDockTicker()}
                 </div>
               )}
@@ -3148,7 +2572,7 @@ export default function App() {
               {/* 3. Scrollable Interactive 2-Column Move Log */}
               <div
                 ref={moveListRef}
-                className="flex-1 min-h-0 overflow-y-auto px-2.5 py-2"
+                className="flex-1 min-h-0 overflow-y-auto px-2 py-1.5"
               >
                 {movePairs.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-center px-3 py-4 text-xs text-slate-400 dark:text-slate-500">
@@ -3173,6 +2597,11 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => setViewPly(pair.white!.ply)}
+                            title={
+                              pair.white.bossTriggered
+                                ? `Boss ${pair.white.bossTriggered} triggered`
+                                : undefined
+                            }
                             className={`flex items-center justify-between gap-1 px-2 py-1 rounded text-left transition-colors cursor-pointer ${
                               clampedViewPly === pair.white.ply
                                 ? 'bg-[#0F766E]/15 text-[#0F766E] dark:text-teal-300 font-semibold'
@@ -3180,9 +2609,14 @@ export default function App() {
                             }`}
                           >
                             <span className="truncate">{pair.white.san}</span>
-                            {(pair.white.cardTriggered || pair.white.wardBroken) && (
-                              <Sparkles className="w-3 h-3 shrink-0 text-amber-500 dark:text-amber-400" />
-                            )}
+                            <span className="inline-flex items-center gap-0.5 shrink-0">
+                              {(pair.white.cardTriggered || pair.white.wardBroken) && (
+                                <Sparkles className="w-3 h-3 text-amber-500 dark:text-amber-400" />
+                              )}
+                              {pair.white.bossTriggered && (
+                                <Crown className="w-3 h-3 text-indigo-500 dark:text-indigo-400" />
+                              )}
+                            </span>
                           </button>
                         ) : (
                           <span />
@@ -3191,6 +2625,11 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => setViewPly(pair.black!.ply)}
+                            title={
+                              pair.black.bossTriggered
+                                ? `Boss ${pair.black.bossTriggered} triggered`
+                                : undefined
+                            }
                             className={`flex items-center justify-between gap-1 px-2 py-1 rounded text-left transition-colors cursor-pointer ${
                               clampedViewPly === pair.black.ply
                                 ? 'bg-[#0F766E]/15 text-[#0F766E] dark:text-teal-300 font-semibold'
@@ -3198,9 +2637,14 @@ export default function App() {
                             }`}
                           >
                             <span className="truncate">{pair.black.san}</span>
-                            {(pair.black.cardTriggered || pair.black.wardBroken) && (
-                              <Sparkles className="w-3 h-3 shrink-0 text-amber-500 dark:text-amber-400" />
-                            )}
+                            <span className="inline-flex items-center gap-0.5 shrink-0">
+                              {(pair.black.cardTriggered || pair.black.wardBroken) && (
+                                <Sparkles className="w-3 h-3 text-amber-500 dark:text-amber-400" />
+                              )}
+                              {pair.black.bossTriggered && (
+                                <Crown className="w-3 h-3 text-indigo-500 dark:text-indigo-400" />
+                              )}
+                            </span>
                           </button>
                         ) : (
                           <span />
@@ -3212,10 +2656,10 @@ export default function App() {
               </div>
 
               {/* 4. Playback, Match Actions & Board Utilities */}
-              <div className="@container relative shrink-0 px-2.5 py-2 border-t border-slate-200/80 dark:border-slate-800 space-y-2">
+              <div className="@container relative shrink-0 px-2.5 py-1.5 border-t border-slate-200/80 dark:border-slate-800 space-y-1.5">
                 {renderPlaybackAndControls()}
 
-                <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 dark:border-slate-800">
+                <div className="flex items-center justify-between pt-1 border-t border-slate-100 dark:border-slate-800">
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
@@ -3314,10 +2758,11 @@ export default function App() {
               </div>
 
               {/* 5. Bottom Player Strip ("You") */}
-              <div className="shrink-0 px-3 py-2 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/35 rounded-b-xl">
+              <div className="shrink-0 px-2.5 py-1.5 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/35">
                 {renderPlayerStrip(bottomColor)}
               </div>
             </aside>
+            </div>
           </div>
         )}
       </main>

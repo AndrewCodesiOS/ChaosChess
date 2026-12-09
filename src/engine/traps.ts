@@ -9,6 +9,7 @@ import type {
   StasisLock,
   TileEffectDef,
   TileEffectId,
+  WardShield,
 } from '../types/chess';
 
 export const TILE_EFFECTS: Record<TileEffectId, TileEffectDef> = {
@@ -55,7 +56,7 @@ export const TILE_EFFECTS: Record<TileEffectId, TileEffectDef> = {
     kind: 'boon',
     summary: 'Grants an immediate bonus turn.',
     ruleDetail:
-      'Any non-King piece landing here without giving check grants its player an immediate second consecutive move to seize the initiative.',
+      'Any non-King piece landing here without giving check grants its player an immediate second consecutive move (max 1 bonus turn per sequence; hitting a second Tempo Surge on a bonus turn grants Extra Life instead).',
     accentHex: '#D97706',
   },
   pawn_ascension: {
@@ -214,13 +215,35 @@ export function generateBoardTraps(
 
   const tiles: BoardTile[] = [];
   const usedSquares = new Set<Square>();
+  const highVarianceCapped = new Set<TileEffectId>(['false_floor', 'tempo_surge']);
+  const pairCounts = new Map<TileEffectId, number>();
+  const enforceVarianceCap = shuffledPool.length >= 4;
   let poolCursor = 0;
 
   for (const [sqA, sqB] of candidates) {
     if (tiles.length >= pairCount * 2) break;
     if (usedSquares.has(sqA) || usedSquares.has(sqB)) continue;
-    const effectId = shuffledPool[poolCursor % shuffledPool.length];
-    poolCursor++;
+
+    // Pick next effect from shuffled pool, capping high-variance tiles (False Floor / Tempo Surge)
+    // to 1 mirrored pair per match when enough other effects are enabled to avoid RNG blowouts
+    let effectId = shuffledPool[poolCursor % shuffledPool.length];
+    if (enforceVarianceCap) {
+      for (let attempt = 0; attempt < shuffledPool.length; attempt++) {
+        const candidateId = shuffledPool[(poolCursor + attempt) % shuffledPool.length];
+        if (!highVarianceCapped.has(candidateId) || (pairCounts.get(candidateId) ?? 0) < 1) {
+          effectId = candidateId;
+          poolCursor = poolCursor + attempt + 1;
+          break;
+        }
+        if (attempt === shuffledPool.length - 1) {
+          poolCursor++;
+        }
+      }
+    } else {
+      poolCursor++;
+    }
+
+    pairCounts.set(effectId, (pairCounts.get(effectId) ?? 0) + 1);
     tiles.push({ square: sqA, cardId: effectId, triggered: false });
     tiles.push({ square: sqB, cardId: effectId, triggered: false });
     usedSquares.add(sqA);
@@ -316,6 +339,7 @@ export function getChaosLegalMoves(
     lineBarrier?: LineBarrier | null;
     shadowCloak?: ShadowCloak | null;
     chosenOne?: ChosenOneBuff | null;
+    wards?: WardShield[];
   } = {}
 ): ChaosLegalMove[] {
   const turn = chess.turn();
@@ -389,6 +413,20 @@ export function getChaosLegalMoves(
 
   let filtered = allMoves;
 
+  // 0. Extra Life while in check: capturing an enemy Extra Life piece bounces both pieces back
+  // to their starting squares, which cannot get the King out of check — strictly illegal!
+  if (chess.inCheck() && opts.wards && opts.wards.length > 0) {
+    const enemyWardedSquares = new Set<Square>();
+    for (const w of opts.wards) {
+      if (w.color !== turn) {
+        enemyWardedSquares.add(w.square);
+      }
+    }
+    if (enemyWardedSquares.size > 0) {
+      filtered = filtered.filter((m) => !enemyWardedSquares.has(m.to));
+    }
+  }
+
   // 1. Stasis Snare: frozen piece cannot move unless it's the only piece with legal moves
   if (opts.stasisLock && opts.stasisLock.color === turn) {
     const withoutStasis = filtered.filter((m) => m.from !== opts.stasisLock!.square);
@@ -410,6 +448,25 @@ export function getChaosLegalMoves(
   }
 
   return filtered;
+}
+
+/**
+ * Checks for checkmate including Chaos rules (e.g. when the King is in check and every
+ * remaining chess.js escape move would bounce off an enemy Extra Life shield).
+ */
+export function isChaosCheckmate(
+  chess: Chess,
+  opts: {
+    stasisLock?: StasisLock | null;
+    lineBarrier?: LineBarrier | null;
+    shadowCloak?: ShadowCloak | null;
+    chosenOne?: ChosenOneBuff | null;
+    wards?: WardShield[];
+  } = {}
+): boolean {
+  if (chess.isCheckmate()) return true;
+  if (!chess.inCheck()) return false;
+  return getChaosLegalMoves(chess, opts).length === 0;
 }
 
 /**
@@ -650,13 +707,17 @@ export function applyReinforce(
   const fileIdx = FILES.indexOf(landingSquare[0] as (typeof FILES)[number]);
   const rank = Number(landingSquare[1]);
 
+  // Clamp pawn spawns away from the enemy's 2nd rank so Reinforce never gifts an instant promotion
+  const minSpawnRank = color === 'w' ? 2 : 3;
+  const maxSpawnRank = color === 'w' ? 6 : 7;
+
   const adjacent: Square[] = [];
   for (let df = -1; df <= 1; df++) {
     for (let dr = -1; dr <= 1; dr++) {
       if (df === 0 && dr === 0) continue;
       const nf = fileIdx + df;
       const nr = rank + dr;
-      if (nf >= 0 && nf < 8 && nr >= 2 && nr <= 7) {
+      if (nf >= 0 && nf < 8 && nr >= minSpawnRank && nr <= maxSpawnRank) {
         const sq = `${FILES[nf]}${nr}` as Square;
         if (!chess.get(sq)) adjacent.push(sq);
       }

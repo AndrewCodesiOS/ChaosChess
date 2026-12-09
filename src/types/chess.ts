@@ -146,6 +146,46 @@ export interface PieceKillEvent {
   style: PieceKillStyle;
 }
 
+export type BossId =
+  | 'boss-illusionist'
+  | 'boss-storywalker'
+  | 'boss-shapeshifter'
+  | 'boss-overseer';
+
+export interface BossAbilityDef {
+  id: BossId;
+  title: string;
+  accentHex: string;
+  passiveName: string;
+  passiveSummary: string;
+  signatureName: string;
+  signatureCondition: string;
+  signatureSummary: string;
+  signatureMaxCharges: number;
+  aiStyleName: string;
+  aiStyleSummary: string;
+}
+
+export interface BossMatchState {
+  bossId: BossId;
+  bossColor: Color;
+  bossTurnsTaken: number;
+  signatureChargesLeft: number;
+  lastLostPiece: PieceSymbol | null;
+  wasInCheckBeforeTurn: boolean;
+}
+
+export interface BossAbilityEvent {
+  id: string;
+  bossId: BossId;
+  kind: 'passive' | 'signature';
+  abilityName: string;
+  square?: Square;
+  secondarySquare?: Square;
+  outcomeText: string;
+  ply: number;
+}
+
 export interface BotProfile {
   id: string;
   name: string;
@@ -158,6 +198,8 @@ export interface BotProfile {
   noiseCp: number;
   blunderRate: number;
   bookMaxPly: number;
+  isBoss?: boolean;
+  boss?: BossAbilityDef;
 }
 
 export interface MatchConfig {
@@ -207,6 +249,7 @@ export interface MoveRecord {
   promotion?: PieceSymbol;
   cardTriggered?: TileEffectId;
   wardBroken?: boolean;
+  bossTriggered?: 'passive' | 'signature';
 }
 
 export interface Snapshot {
@@ -222,6 +265,8 @@ export interface Snapshot {
   moves: MoveRecord[];
   uciTokens: string[];
   events: TriggeredTileEvent[];
+  bossState?: BossMatchState | null;
+  bossEvents?: BossAbilityEvent[];
 }
 
 export type SavedGameOutcome = 'win' | 'loss' | 'draw' | 'finished';

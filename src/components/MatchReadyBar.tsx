@@ -33,7 +33,7 @@ export const MatchReadyBar: React.FC<MatchReadyBarProps> = ({
       <div className="flex items-center gap-3 min-w-0">
         <div
           className={`w-10 h-10 rounded-lg border flex items-center justify-center shrink-0 ${
-            isGameMaster
+            isGameMaster || bot.isBoss
               ? 'bg-slate-900 border-slate-700'
               : 'bg-slate-100 dark:bg-[#1E2430] border-slate-200 dark:border-slate-700'
           }`}
@@ -46,11 +46,21 @@ export const MatchReadyBar: React.FC<MatchReadyBarProps> = ({
             <span className="text-sm font-semibold text-slate-900 dark:text-slate-50 truncate">
               vs {bot.name}
             </span>
-            <span className="font-mono text-xs tabular-nums text-[#0F766E] dark:text-teal-400 shrink-0">
-              {bot.elo} ELO
-            </span>
+            {!bot.isBoss && (
+              <span className="font-mono text-xs tabular-nums text-[#0F766E] dark:text-teal-400 shrink-0">
+                {bot.elo} ELO
+              </span>
+            )}
           </div>
           <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
+            {bot.boss && (
+              <>
+                <span style={{ color: bot.boss.accentHex }} className="font-medium">
+                  Boss: {bot.boss.passiveName}
+                </span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
             <span>{sideLabel}</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono tabular-nums">{clockLabel}</span>
