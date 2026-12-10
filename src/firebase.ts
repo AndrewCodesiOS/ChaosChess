@@ -17,7 +17,7 @@ import {
 } from 'firebase/firestore';
 
 const projectId = (import.meta.env.VITE_FIREBASE_PROJECT_ID || 'chaos-chess-33fe5').trim();
-const apiKey = (import.meta.env.VITE_FIREBASE_API_KEY || '').trim();
+const apiKey = 'AIzaSyAxhvyppyuUQQeL_OYcCMCPTinGTw4hKqY';
 const appId = (
   import.meta.env.VITE_FIREBASE_APP_ID || '1:976374479235:web:39fb74679a5aab0c7ddeb6'
 ).trim();
