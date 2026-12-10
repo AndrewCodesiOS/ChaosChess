@@ -31,6 +31,7 @@ import {
   getChaosLegalMoves,
   isChaosCheckmate,
   pickLineBarrierAxis,
+  stripExtraLifeOnCheck,
 } from './traps';
 
 const PIECE_NAMES: Record<PieceSymbol, string> = {
@@ -727,6 +728,51 @@ export function applyChaosMove(
     }
   }
 
+  // Delivering check immediately removes Extra Life from any piece giving check
+  const { remaining: wardsAfterCheck, stripped: checkStrippedWards } = stripExtraLifeOnCheck(
+    board,
+    nextWards,
+    movingColor
+  );
+  let checkStrippedExtraLife = false;
+  if (checkStrippedWards.length > 0) {
+    nextWards = wardsAfterCheck;
+    checkStrippedExtraLife = true;
+    const first = checkStrippedWards[0];
+    const checkingPiece = board.get(first.square)?.type ?? executed.promotion ?? executed.piece;
+    const note = `Extra Life on ${PIECE_NAMES[checkingPiece]} (${first.square}) wore off upon delivering check.`;
+    if (
+      triggeredEvent &&
+      triggeredEvent.cardId === 'aegis_ward' &&
+      triggeredEvent.square === first.square &&
+      !triggeredEvent.wardBroken
+    ) {
+      triggeredEvent = {
+        ...triggeredEvent,
+        fizzled: true,
+        wardBroken: true,
+        outcomeText: `Extra Life on ${first.square} wore off immediately—delivering check removes Extra Life.`,
+      };
+    } else if (triggeredEvent) {
+      triggeredEvent = {
+        ...triggeredEvent,
+        wardBroken: true,
+        outcomeText: `${triggeredEvent.outcomeText} ${note}`,
+      };
+    } else {
+      triggeredEvent = {
+        id: `${nextPly}-ward-check-${first.square}-${now()}`,
+        cardId: 'aegis_ward',
+        square: first.square,
+        byColor: movingColor,
+        piece: checkingPiece,
+        wardBroken: true,
+        outcomeText: note,
+        ply: nextPly,
+      };
+    }
+  }
+
   const isOver =
     board.isGameOver() ||
     isChaosCheckmate(board, {
@@ -773,6 +819,7 @@ export function applyChaosMove(
     captured: executed.captured,
     promotion: executed.promotion,
     cardTriggered: triggeredEvent?.cardId,
+    wardBroken: checkStrippedExtraLife || triggeredEvent?.wardBroken ? true : undefined,
     bossTriggered: bossEvent?.kind,
   };
 

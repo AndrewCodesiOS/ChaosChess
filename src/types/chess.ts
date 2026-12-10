@@ -161,7 +161,6 @@ export interface BossTilePreset {
 
 export interface BossAbilityDef {
   id: BossId;
-  title: string;
   accentHex: string;
   passiveName: string;
   passiveSummary: string;
@@ -198,7 +197,6 @@ export interface BotProfile {
   id: string;
   name: string;
   elo: number;
-  tier: string;
   description: string;
   depth: number;
   timeBudgetMs: number;

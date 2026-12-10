@@ -1,9 +1,17 @@
 import React, { useState } from 'react';
-import { ArrowRight, ChevronLeft, HelpCircle } from 'lucide-react';
+import {
+  ArrowDownToLine,
+  ArrowRight,
+  Bot,
+  ChevronLeft,
+  Crown,
+  Heart,
+  Skull,
+  SlidersHorizontal,
+  Users,
+} from 'lucide-react';
 import type { PieceStyleId, TileEffectId } from '../types/chess';
-import { BotEmblem } from './BotEmblem';
 import { ChessPiece } from './ChessPiece';
-import { TileArtwork } from './TileArtwork';
 
 interface FirstTimeIntroProps {
   pieceStyle: PieceStyleId;
@@ -16,30 +24,40 @@ const FEATURED_TILES: Array<{
   name: string;
   kind: 'Boon' | 'Hazard';
   detail: string;
+  Icon: React.ComponentType<{ className?: string }>;
+  iconColorClass: string;
 }> = [
-  {
-    id: 'aegis_ward',
-    name: 'Extra Life',
-    kind: 'Boon',
-    detail: 'Survive one capture or tile hazard.',
-  },
   {
     id: 'chosen_one',
     name: 'Chosen One',
     kind: 'Boon',
     detail: 'Move like a Queen on your next turn.',
+    Icon: Crown,
+    iconColorClass: 'text-amber-600 dark:text-amber-400',
   },
   {
-    id: 'line_barrier',
-    name: 'Line Barrier',
+    id: 'aegis_ward',
+    name: 'Extra Life',
     kind: 'Boon',
-    detail: 'Block a whole row or file for a turn.',
+    detail: 'Survive one capture or hazard (lost on check).',
+    Icon: Heart,
+    iconColorClass: 'text-[#0F766E] dark:text-teal-400',
+  },
+  {
+    id: 'false_floor',
+    name: 'False Floor',
+    kind: 'Hazard',
+    detail: 'Floor collapses—the landing piece falls and is lost.',
+    Icon: ArrowDownToLine,
+    iconColorClass: 'text-red-600 dark:text-red-400',
   },
   {
     id: 'poison_curse',
     name: 'Poison',
     kind: 'Hazard',
     detail: 'Curses a piece to perish in 3 turns.',
+    Icon: Skull,
+    iconColorClass: 'text-rose-600 dark:text-rose-400',
   },
 ];
 
@@ -109,15 +127,33 @@ export const FirstTimeIntro: React.FC<FirstTimeIntroProps> = ({
                       {i === 0 && (
                         <ChessPiece type="k" color="b" styleId={pieceStyle} className="w-10 h-10" />
                       )}
-                      {i === 2 && (
-                        <div className="w-8 h-8 rounded-md bg-amber-500/20 border border-amber-400/70 flex items-center justify-center">
-                          <HelpCircle className="w-4 h-4 text-amber-500 dark:text-amber-300" />
-                        </div>
-                      )}
-                      {i === 5 && (
-                        <div className="w-8 h-8 rounded-md bg-teal-500/20 border border-teal-400/70 flex items-center justify-center">
-                          <HelpCircle className="w-4 h-4 text-[#0F766E] dark:text-teal-300" />
-                        </div>
+                      {(i === 2 || i === 5) && (
+                        <svg
+                          viewBox="0 0 64 64"
+                          className="absolute inset-0 w-full h-full pointer-events-none"
+                          aria-hidden="true"
+                        >
+                          <rect
+                            x="6.5"
+                            y="6.5"
+                            width="51"
+                            height="51"
+                            rx="6"
+                            fill="none"
+                            stroke={isLight ? '#0F172A' : '#F8FAFC'}
+                            strokeOpacity={isLight ? 0.36 : 0.48}
+                            strokeWidth="1.6"
+                            strokeDasharray="4.6 3.5"
+                            strokeLinecap="round"
+                          />
+                          <polygon
+                            points="32,24 40,32 32,40 24,32"
+                            fill="none"
+                            stroke={isLight ? '#1E293B' : '#F8FAFC'}
+                            strokeOpacity={isLight ? 0.6 : 0.7}
+                            strokeWidth="1.6"
+                          />
+                        </svg>
                       )}
                       {i === 7 && (
                         <ChessPiece type="n" color="w" styleId={pieceStyle} className="w-10 h-10" />
@@ -153,41 +189,44 @@ export const FirstTimeIntro: React.FC<FirstTimeIntroProps> = ({
                   Boons &amp; Hazards
                 </h2>
                 <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                  12 unique effects shift momentum in a single move. Keep tiles hidden for surprise
-                  or revealed for pure tactics.
+                  Here are 4 examples from the 12 tile effects—visit the Tiles tab to see and
+                  customize them all.
                 </p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {FEATURED_TILES.map((tile) => (
-                  <div
-                    key={tile.id}
-                    className="flex items-start gap-3 rounded-xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/70 dark:bg-[#11151D] p-3"
-                  >
-                    <div className="w-10 h-10 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1A202B] flex items-center justify-center shrink-0">
-                      <TileArtwork id={tile.id} className="w-7 h-7" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-baseline gap-1.5">
-                        <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                          {tile.name}
-                        </span>
-                        <span
-                          className={`text-[11px] font-medium ${
-                            tile.kind === 'Boon'
-                              ? 'text-[#0F766E] dark:text-teal-400'
-                              : 'text-rose-600 dark:text-rose-400'
-                          }`}
-                        >
-                          {tile.kind}
-                        </span>
+                {FEATURED_TILES.map((tile) => {
+                  const Icon = tile.Icon;
+                  return (
+                    <div
+                      key={tile.id}
+                      className="flex items-start gap-3 rounded-xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/70 dark:bg-[#11151D] p-3"
+                    >
+                      <div className="w-10 h-10 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1A202B] flex items-center justify-center shrink-0">
+                        <Icon className={`w-5 h-5 ${tile.iconColorClass}`} />
                       </div>
-                      <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400 leading-snug">
-                        {tile.detail}
-                      </p>
+                      <div className="min-w-0">
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                            {tile.name}
+                          </span>
+                          <span
+                            className={`text-[11px] font-medium ${
+                              tile.kind === 'Boon'
+                                ? 'text-[#0F766E] dark:text-teal-400'
+                                : 'text-rose-600 dark:text-rose-400'
+                            }`}
+                          >
+                            {tile.kind}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400 leading-snug">
+                          {tile.detail}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -209,8 +248,8 @@ export const FirstTimeIntro: React.FC<FirstTimeIntroProps> = ({
 
               <div className="divide-y divide-slate-200/80 dark:divide-slate-800 border-y border-slate-200/80 dark:border-slate-800">
                 <div className="py-3 flex items-center gap-3.5">
-                  <div className="w-10 h-10 rounded-lg bg-slate-900 border border-slate-700 flex items-center justify-center shrink-0">
-                    <BotEmblem botId="master-2100" className="w-7 h-7" />
+                  <div className="w-10 h-10 rounded-lg bg-slate-100 dark:bg-[#1E2430] border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0">
+                    <Bot className="w-5 h-5 text-[#0F766E] dark:text-teal-400" />
                   </div>
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -224,7 +263,7 @@ export const FirstTimeIntro: React.FC<FirstTimeIntroProps> = ({
 
                 <div className="py-3 flex items-center gap-3.5">
                   <div className="w-10 h-10 rounded-lg bg-slate-100 dark:bg-[#1E2430] border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0">
-                    <TileArtwork id="tempo_surge" className="w-6 h-6" />
+                    <SlidersHorizontal className="w-5 h-5 text-amber-600 dark:text-amber-400" />
                   </div>
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -238,7 +277,7 @@ export const FirstTimeIntro: React.FC<FirstTimeIntroProps> = ({
 
                 <div className="py-3 flex items-center gap-3.5">
                   <div className="w-10 h-10 rounded-lg bg-slate-100 dark:bg-[#1E2430] border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0">
-                    <ChessPiece type="q" color="w" styleId={pieceStyle} className="w-7 h-7" />
+                    <Users className="w-5 h-5 text-sky-600 dark:text-sky-400" />
                   </div>
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">

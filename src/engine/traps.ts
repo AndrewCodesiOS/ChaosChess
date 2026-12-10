@@ -36,9 +36,9 @@ export const TILE_EFFECTS: Record<TileEffectId, TileEffectDef> = {
     id: 'aegis_ward',
     name: 'Extra Life',
     kind: 'boon',
-    summary: 'Absorbs the next capture or Tile Hazard.',
+    summary: 'Absorbs the next capture or Hazard (lost on check).',
     ruleDetail:
-      'Grants the landing non-King piece a one-hit Extra Life. The next enemy capture—or the next Hazard tile it steps on—breaks the Extra Life instead of harming the piece.',
+      'Grants the landing non-King piece a one-hit Extra Life. The next enemy capture—or the next Hazard tile it steps on—breaks the Extra Life instead of harming the piece. Delivering check immediately removes that piece’s Extra Life.',
     accentHex: '#0F766E',
   },
   shadow_cloak: {
@@ -467,6 +467,115 @@ export function isChaosCheckmate(
   if (chess.isCheckmate()) return true;
   if (!chess.inCheck()) return false;
   return getChaosLegalMoves(chess, opts).length === 0;
+}
+
+/**
+ * Fast, allocation-free check for whether a piece of `type` & `color` on `from`
+ * directly attacks `target` on the given board state.
+ */
+function isPieceAttackingSquare(
+  chess: Chess,
+  from: Square,
+  type: PieceSymbol,
+  color: Color,
+  target: Square
+): boolean {
+  if (from === target) return false;
+  const sf = FILES.indexOf(from[0] as (typeof FILES)[number]);
+  const sr = Number(from[1]);
+  const tf = FILES.indexOf(target[0] as (typeof FILES)[number]);
+  const tr = Number(target[1]);
+  if (sf < 0 || tf < 0) return false;
+
+  const df = tf - sf;
+  const dr = tr - sr;
+  const adf = Math.abs(df);
+  const adr = Math.abs(dr);
+
+  if (type === 'p') {
+    const dir = color === 'w' ? 1 : -1;
+    return adf === 1 && dr === dir;
+  }
+  if (type === 'n') {
+    return (adf === 1 && adr === 2) || (adf === 2 && adr === 1);
+  }
+  if (type === 'k') {
+    return adf <= 1 && adr <= 1;
+  }
+
+  const isDiag = adf === adr && adf > 0;
+  const isOrtho = (df === 0 || dr === 0) && (df !== 0 || dr !== 0);
+  if (type === 'b' && !isDiag) return false;
+  if (type === 'r' && !isOrtho) return false;
+  if (type === 'q' && !isDiag && !isOrtho) return false;
+
+  const stepF = df === 0 ? 0 : df > 0 ? 1 : -1;
+  const stepR = dr === 0 ? 0 : dr > 0 ? 1 : -1;
+  let nf = sf + stepF;
+  let nr = sr + stepR;
+  while (nf !== tf || nr !== tr) {
+    const sq = `${FILES[nf]}${nr}` as Square;
+    if (chess.get(sq)) return false;
+    nf += stepF;
+    nr += stepR;
+  }
+  return true;
+}
+
+/**
+ * Delivering check immediately removes Extra Life from any piece belonging to
+ * `checkingColor` that is currently attacking the opponent's King.
+ */
+export function stripExtraLifeOnCheck(
+  chess: Chess,
+  wards: WardShield[],
+  checkingColor: Color
+): { remaining: WardShield[]; stripped: WardShield[] } {
+  if (wards.length === 0 || !chess.inCheck()) {
+    return { remaining: wards, stripped: [] };
+  }
+
+  const defenderColor: Color = checkingColor === 'w' ? 'b' : 'w';
+  if (chess.turn() !== defenderColor) {
+    return { remaining: wards, stripped: [] };
+  }
+
+  let kingSquare: Square | null = null;
+  const board = chess.board();
+  for (let r = 0; r < 8; r++) {
+    for (let f = 0; f < 8; f++) {
+      const cell = board[r][f];
+      if (cell && cell.type === 'k' && cell.color === defenderColor) {
+        kingSquare = cell.square;
+        break;
+      }
+    }
+    if (kingSquare) break;
+  }
+  if (!kingSquare) {
+    return { remaining: wards, stripped: [] };
+  }
+
+  const remaining: WardShield[] = [];
+  const stripped: WardShield[] = [];
+  for (const w of wards) {
+    if (w.color !== checkingColor) {
+      remaining.push(w);
+      continue;
+    }
+    const piece = chess.get(w.square);
+    if (
+      piece &&
+      piece.color === checkingColor &&
+      isPieceAttackingSquare(chess, w.square, piece.type, checkingColor, kingSquare)
+    ) {
+      stripped.push(w);
+    } else {
+      remaining.push(w);
+    }
+  }
+
+  return { remaining, stripped };
 }
 
 /**

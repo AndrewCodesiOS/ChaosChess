@@ -224,19 +224,10 @@ describe('Core chess rules (castling, en passant, promotion, checkmate & stalema
       expect(board.isDraw()).toBe(true);
     });
 
-    it('detects Chaos Extra-Life-sealed checkmate when the only escape capture would bounce off Extra Life', () => {
+    it('removes Extra Life from a piece the moment it delivers check so it can be captured normally', () => {
       const cfg = makeConfig({ cardsEnabled: true });
-      // Black king on h8; White king on f6; White queen on f7 has Extra Life.
-      // White plays Qg7#? Wait: Qg7 is protected by Kf6 anyway. Instead put White King on a1!
-      // White King a1, White Queen f7 (with Extra Life on f7), White Rook a8? Let's craft a clean case:
-      // Black King h8, Black pawns g7 & h7? No, let White play Qg7+ with Extra Life on the Queen, White King on a1, White Bishop on d4?
-      // Simpler: Black King h8, Black Rook g8, White Queen f6 (with Extra Life) moves to g7+? Wait: g7 is adjacent to Kh8.
-      // If White plays Qg7+ (from f6 to g7) and Queen carries Extra Life, and White has a Rook on a8? No, a8 already checks.
-      // Put Black King on h8, Black pawns on f7, f8? No, pawn can't be on rank 8.
-      // Black King h8, White Rook h6 (blocks h7? no checks), White King f6 (covers g7, g6, g5), White Knight f7 (with Extra Life)!
-      // Even simpler: Black King on a8, Black pawns on a7 & b7 blocked? No:
-      // Black King h8, White King f8 (covers g8, g7), White Queen on h6 (with Extra Life) moves to h7+ ->
-      // Without Extra Life, Kxh7 is the ONLY legal move. With Extra Life on the Queen, Kxh7 bounces so Black has 0 legal moves -> Chaos Checkmate!
+      // Black King h8, White King f8 (covers g8, g7), White Queen on h6 (with Extra Life) moves to h7+.
+      // Delivering check strips Extra Life from the Queen, so Kxh7 is legal and captures the Queen!
       const fen = '5K1k/8/7Q/8/8/8/8/8 w - - 0 1';
       const snap: Snapshot = {
         ...makeInitialSnapshot([], fen),
@@ -247,20 +238,56 @@ describe('Core chess rules (castling, en passant, promotion, checkmate & stalema
       expect(res.ok).toBe(true);
       const next = res.next!;
 
-      // Standard chess.js thinks Kxh7 is legal (not standard checkmate)
       const board = new Chess(next.fen);
       expect(board.inCheck()).toBe(true);
-      expect(board.isCheckmate()).toBe(false);
+      expect(next.wards).toEqual([]);
+      expect(next.isGameOver).toBe(false);
+      expect(next.triggeredEvent?.cardId).toBe('aegis_ward');
+      expect(next.triggeredEvent?.wardBroken).toBe(true);
+      expect(next.moves[next.moves.length - 1].wardBroken).toBe(true);
 
-      // Chaos rules recognize zero legal moves -> Chaos Checkmate!
-      expect(getChaosLegalMoves(board, { wards: next.wards })).toHaveLength(0);
-      expect(isChaosCheckmate(board, { wards: next.wards })).toBe(true);
-      expect(next.isGameOver).toBe(true);
-      expect(next.sound).toBe('gameover');
+      // Kxh7 is legal and captures the Queen
+      const legal = getChaosLegalMoves(board, { wards: next.wards });
+      expect(legal.some((m) => m.from === 'h8' && m.to === 'h7')).toBe(true);
+      const captureRes = applyChaosMove(extractSnapshot(next), 'h8', 'h7', undefined, cfg, DETERMINISTIC_OPTS);
+      expect(captureRes.ok).toBe(true);
+      expect(new Chess(captureRes.next!.fen).get('h7')).toEqual({ type: 'k', color: 'b' });
+    });
 
-      // Attempting Kxh7 anyway is strictly rejected
-      const illegalEscape = applyChaosMove(extractSnapshot(next), 'h8', 'h7', undefined, cfg, DETERMINISTIC_OPTS);
-      expect(illegalEscape.ok).toBe(false);
+    it('keeps Extra Life on another piece not giving check, but strips Extra Life on discovered check or check onto an Extra Life tile', () => {
+      const cfg = makeConfig({ cardsEnabled: true });
+
+      // 1. White Queen on a3 has Extra Life; White Rook on e1 moves to e7+ (check).
+      // Queen on a3 is NOT giving check, so it keeps its Extra Life!
+      const snapKeep: Snapshot = {
+        ...makeInitialSnapshot([], '4k3/8/8/8/8/Q7/8/4R1K1 w - - 0 1'),
+        wards: [{ square: 'a3', color: 'w' }],
+      };
+      const keepRes = applyChaosMove(snapKeep, 'e1', 'e7', undefined, cfg, DETERMINISTIC_OPTS);
+      expect(keepRes.ok).toBe(true);
+      expect(keepRes.next!.wards).toEqual([{ square: 'a3', color: 'w' }]);
+
+      // 2. Discovered check: White Rook on e1 has Extra Life behind White Bishop on e4.
+      // Bishop moves e4 -> d5, exposing Rook on e1 to check Black King on e8 -> Rook loses Extra Life!
+      const snapDisc: Snapshot = {
+        ...makeInitialSnapshot([], '4k3/8/8/8/4B3/8/8/4R1K1 w - - 0 1'),
+        wards: [{ square: 'e1', color: 'w' }],
+      };
+      const discRes = applyChaosMove(snapDisc, 'e4', 'd5', undefined, cfg, DETERMINISTIC_OPTS);
+      expect(discRes.ok).toBe(true);
+      expect(new Chess(discRes.next!.fen).inCheck()).toBe(true);
+      expect(discRes.next!.wards).toEqual([]);
+
+      // 3. Landing on an Extra Life tile while delivering check: Extra Life wears off immediately
+      const snapTile: Snapshot = makeInitialSnapshot(
+        [{ square: 'e4', cardId: 'aegis_ward', triggered: false }],
+        '4k3/8/8/8/8/8/8/4R1K1 w - - 0 1'
+      );
+      const tileRes = applyChaosMove(snapTile, 'e1', 'e4', undefined, cfg, DETERMINISTIC_OPTS);
+      expect(tileRes.ok).toBe(true);
+      expect(new Chess(tileRes.next!.fen).inCheck()).toBe(true);
+      expect(tileRes.next!.wards).toEqual([]);
+      expect(tileRes.next!.triggeredEvent?.fizzled).toBe(true);
     });
   });
 });

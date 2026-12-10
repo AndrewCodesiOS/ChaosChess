@@ -577,7 +577,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                 {wardColor && piece && (
                   <span
                     className="absolute inset-0 pointer-events-none z-[5]"
-                    title="Extra Life (absorbs next enemy capture or Tile Hazard)"
+                    title="Extra Life (absorbs next enemy capture or Tile Hazard; wears off if this piece gives check)"
                   >
                     <svg viewBox="0 0 100 100" className="w-full h-full" fill="none" aria-hidden="true">
                       <circle

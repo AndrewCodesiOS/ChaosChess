@@ -221,10 +221,8 @@ export const BotsView: React.FC<BotsViewProps> = ({
                         </span>
                       </div>
 
-                      <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-                        <span>{bot.tier}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{openingLabel(bot.bookMaxPly)}</span>
+                      <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                        {openingLabel(bot.bookMaxPly)}
                       </div>
                     </div>
                   </div>
@@ -321,12 +319,8 @@ export const BotsView: React.FC<BotsViewProps> = ({
                         {bossBot.name}
                       </h3>
 
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
-                        <span style={{ color: boss.accentHex }} className="font-medium">
-                          {boss.title}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>{boss.aiStyleName}</span>
+                      <div className="mt-0.5 text-xs font-medium" style={{ color: boss.accentHex }}>
+                        {boss.aiStyleName}
                       </div>
                     </div>
                   </div>

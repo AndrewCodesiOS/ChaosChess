@@ -52,7 +52,7 @@ export const MatchReadyBar: React.FC<MatchReadyBarProps> = ({
             </span>
             {!bot.isBoss && (
               <span className="font-mono text-xs tabular-nums text-[#0F766E] dark:text-teal-400 shrink-0">
-                {bot.elo} ELO
+                {bot.elo}
               </span>
             )}
           </div>

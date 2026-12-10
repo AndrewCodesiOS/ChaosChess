@@ -557,7 +557,7 @@ export default function App() {
           : 'Live Opponent';
     const opponentSub = bot
       ? bot.isBoss
-        ? (bot.boss?.title ?? 'Boss')
+        ? 'Boss'
         : `${bot.elo}`
       : undefined;
 
@@ -1484,13 +1484,13 @@ export default function App() {
       if (activeBot.isBoss) {
         return {
           name: activeBot.name,
-          sub: activeBot.boss?.title ?? activeBot.tier,
+          sub: 'Boss',
           shortSub: 'Boss',
         };
       }
       return {
         name: activeBot.name,
-        sub: `${activeBot.elo} ELO · ${activeBot.tier}`,
+        sub: `${activeBot.elo}`,
         shortSub: `${activeBot.elo}`,
       };
     }
@@ -1768,17 +1768,6 @@ export default function App() {
           <div className="inline-flex items-center p-0.5 rounded-md bg-slate-100 dark:bg-slate-800">
             <button
               type="button"
-              onClick={() => setPieceStyle('architectural')}
-              className={`px-2 py-0.5 text-[11px] font-medium rounded cursor-pointer ${
-                pieceStyle === 'architectural'
-                  ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              Arch
-            </button>
-            <button
-              type="button"
               onClick={() => setPieceStyle('staunton')}
               className={`px-2 py-0.5 text-[11px] font-medium rounded cursor-pointer ${
                 pieceStyle === 'staunton'
@@ -1787,6 +1776,17 @@ export default function App() {
               }`}
             >
               Staunton
+            </button>
+            <button
+              type="button"
+              onClick={() => setPieceStyle('architectural')}
+              className={`px-2 py-0.5 text-[11px] font-medium rounded cursor-pointer ${
+                pieceStyle === 'architectural'
+                  ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              Arch
             </button>
           </div>
         </div>

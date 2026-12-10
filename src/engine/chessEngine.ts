@@ -17,6 +17,7 @@ import {
   flipFenTurn,
   getChaosLegalMoves,
   isChaosCheckmate,
+  stripExtraLifeOnCheck,
   TILE_EFFECTS,
 } from './traps';
 import { BOSS_PROFILES, computeBossAiMoveBias, isBossId } from './bosses';
@@ -28,7 +29,6 @@ export const BOT_PROFILES: BotProfile[] = [
     id: 'novice-400',
     name: 'The Initiate',
     elo: 400,
-    tier: 'Apprentice',
     description: 'First steps onto the board—plays natural moves and leaves occasional openings.',
     depth: 1,
     timeBudgetMs: 180,
@@ -41,7 +41,6 @@ export const BOT_PROFILES: BotProfile[] = [
     id: 'casual-800',
     name: 'The Wanderer',
     elo: 800,
-    tier: 'Traveler',
     description: 'Develops smoothly across the board and spots immediate captures and mates.',
     depth: 2,
     timeBudgetMs: 320,
@@ -54,7 +53,6 @@ export const BOT_PROFILES: BotProfile[] = [
     id: 'club-1200',
     name: 'The Sentinel',
     elo: 1200,
-    tier: 'Warden',
     description: 'Protects its king early, defends pieces carefully, and punishes loose tactics.',
     depth: 3,
     timeBudgetMs: 560,
@@ -67,7 +65,6 @@ export const BOT_PROFILES: BotProfile[] = [
     id: 'candidate-1500',
     name: 'The Oracle',
     elo: 1500,
-    tier: 'Strategist',
     description: 'Calculates sharp forcing lines, forks, and calculated tile gambits.',
     depth: 4,
     timeBudgetMs: 820,
@@ -80,7 +77,6 @@ export const BOT_PROFILES: BotProfile[] = [
     id: 'expert-1800',
     name: 'The Architect',
     elo: 1800,
-    tier: 'Grand Warden',
     description: 'Commands deep theory, fortress-tight king safety, and relentless endgames.',
     depth: 5,
     timeBudgetMs: 1150,
@@ -93,7 +89,6 @@ export const BOT_PROFILES: BotProfile[] = [
     id: 'master-2100',
     name: 'Game Master',
     elo: 2100,
-    tier: 'The Floating Hand',
     description:
       'The sovereign white-gloved hand behind Chaos Chess’s mystery tiles. Calculates deeply with zero mercy.',
     depth: 6,
@@ -1084,6 +1079,14 @@ function computeChaosMoveBonus(params: {
     options.wards?.some((w) => w.square === move.from && w.color === movingColor)
   );
 
+  // Delivering check strips Extra Life from the checking piece (penalize throwing it away on non-mating checks)
+  if (hasExtraLife && boardAfter && !isEnemyWardedTarget && boardAfter.inCheck() && !boardAfter.isCheckmate()) {
+    const movedWard: WardShield[] = [{ square: move.to, color: movingColor }];
+    if (stripExtraLifeOnCheck(boardAfter, movedWard, movingColor).stripped.length > 0) {
+      bonus -= Math.round(Math.min(pieceVal * 0.28, 200));
+    }
+  }
+
   // 0. Per-Boss recognizable AI strategy personality bias
   if (isBossId(options.profile.id)) {
     const revealedOnTarget = options.revealedTraps?.find(
@@ -1371,9 +1374,10 @@ export function computeBotMove(options: BotChoiceOptions): Promise<ChaosLegalMov
             return false;
           }
         }
-        const nextWards = (options.wards ?? [])
+        const movedWards = (options.wards ?? [])
           .filter((w) => w.square !== m.to)
           .map((w) => (w.square === m.from ? { ...w, square: m.to } : w));
+        const { remaining: nextWards } = stripExtraLifeOnCheck(clone, movedWards, turn);
         return isChaosCheckmate(clone, { wards: nextWards });
       });
 

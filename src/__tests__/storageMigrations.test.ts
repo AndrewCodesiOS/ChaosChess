@@ -129,7 +129,7 @@ describe('Resilient saved games & explicit localStorage schema migrations', () =
       expect(loaded).toEqual({
         v: PREFS_SCHEMA_VERSION,
         themeId: 'sage',
-        pieceStyle: 'architectural',
+        pieceStyle: 'staunton',
         darkMode: false,
         soundOn: true,
         showArrow: true,
@@ -139,7 +139,13 @@ describe('Resilient saved games & explicit localStorage schema migrations', () =
       expect(JSON.parse(storage.getItem(PREFS_KEY)!).v).toBe(PREFS_SCHEMA_VERSION);
     });
 
-    it('recovers cleanly from invalid preference values and corrupted JSON', () => {
+    it('recovers cleanly from invalid preference values and corrupted JSON while preserving explicit architectural choice', () => {
+      const { prefs: archPrefs } = migratePrefs({
+        v: PREFS_SCHEMA_VERSION,
+        pieceStyle: 'architectural',
+      });
+      expect(archPrefs.pieceStyle).toBe('architectural');
+
       const { prefs } = migratePrefs({
         v: 2,
         themeId: 'deleted_theme',

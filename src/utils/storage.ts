@@ -66,7 +66,7 @@ export interface StoredPrefs {
 export const DEFAULT_PREFS: StoredPrefs = {
   v: PREFS_SCHEMA_VERSION,
   themeId: 'nordic',
-  pieceStyle: 'architectural',
+  pieceStyle: 'staunton',
   darkMode: true,
   soundOn: true,
   showArrow: true,
@@ -393,7 +393,9 @@ export function migratePrefs(
       : DEFAULT_PREFS.themeId;
 
   const pieceStyle: PieceStyleId =
-    parsed.pieceStyle === 'staunton' ? 'staunton' : DEFAULT_PREFS.pieceStyle;
+    parsed.pieceStyle === 'architectural' || parsed.pieceStyle === 'staunton'
+      ? parsed.pieceStyle
+      : DEFAULT_PREFS.pieceStyle;
 
   const soundOn = typeof parsed.soundOn === 'boolean' ? parsed.soundOn : DEFAULT_PREFS.soundOn;
   const showArrow =

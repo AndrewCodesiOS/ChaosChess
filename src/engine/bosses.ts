@@ -45,7 +45,6 @@ const PIECE_NAMES: Record<PieceSymbol, string> = {
 export const BOSS_DEFS: Record<BossId, BossAbilityDef> = {
   'boss-illusionist': {
     id: 'boss-illusionist',
-    title: 'Master of Mirage',
     accentHex: '#6366F1',
     passiveName: 'Smoke & Mirrors',
     passiveSummary:
@@ -75,7 +74,6 @@ export const BOSS_DEFS: Record<BossId, BossAbilityDef> = {
   },
   'boss-storywalker': {
     id: 'boss-storywalker',
-    title: 'Keeper of Chapters',
     accentHex: '#D97706',
     passiveName: 'Living Chronicle',
     passiveSummary:
@@ -105,7 +103,6 @@ export const BOSS_DEFS: Record<BossId, BossAbilityDef> = {
   },
   'boss-shapeshifter': {
     id: 'boss-shapeshifter',
-    title: 'The Living Clay',
     accentHex: '#10B981',
     passiveName: 'Chameleon Step',
     passiveSummary:
@@ -135,7 +132,6 @@ export const BOSS_DEFS: Record<BossId, BossAbilityDef> = {
   },
   'boss-overseer': {
     id: 'boss-overseer',
-    title: 'Warden of Order',
     accentHex: '#E11D48',
     passiveName: 'Iron Jurisdiction',
     passiveSummary:
@@ -171,7 +167,6 @@ export const BOSS_PROFILES: BotProfile[] = [
     id: 'boss-illusionist',
     name: 'The Illusionist',
     elo: 1450,
-    tier: 'Boss · Mirage',
     description:
       'Weaves cloaked decoys and sudden piece swaps to punish linear calculation.',
     depth: 4,
@@ -187,7 +182,6 @@ export const BOSS_PROFILES: BotProfile[] = [
     id: 'boss-storywalker',
     name: 'The Storywalker',
     elo: 1600,
-    tier: 'Boss · Chronicle',
     description:
       'Plays in dramatic three-act arcs, weaving new fate tiles and rewriting fallen heroes back onto the board.',
     depth: 4,
@@ -203,7 +197,6 @@ export const BOSS_PROFILES: BotProfile[] = [
     id: 'boss-shapeshifter',
     name: 'The Shapeshifter',
     elo: 1750,
-    tier: 'Boss · Living Clay',
     description:
       'Absorbs the form of every stronger piece it captures and evolves under pressure.',
     depth: 5,
@@ -219,7 +212,6 @@ export const BOSS_PROFILES: BotProfile[] = [
     id: 'boss-overseer',
     name: 'The Overseer',
     elo: 1950,
-    tier: 'Boss · Panopticon',
     description:
       'Seals entire lines across the board and locks down any piece daring to cross into its territory.',
     depth: 5,
