@@ -2,12 +2,25 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+export default defineConfig(({mode}) => {
+  const env = loadEnv(mode, '.', '');
+  const fallbackKey =
+    !env.VITE_FIREBASE_API_KEY && !process.env.VITE_FIREBASE_API_KEY
+      ? (env.FIREBASE_API_KEY || process.env.FIREBASE_API_KEY || '').trim()
+      : '';
+
   return {
     base: './',
+    ...(fallbackKey
+      ? {
+          define: {
+            'import.meta.env.VITE_FIREBASE_API_KEY': JSON.stringify(fallbackKey),
+          },
+        }
+      : {}),
     plugins: [
       react(),
       tailwindcss(),
@@ -47,6 +60,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
           globIgnores: ['**/assets/aistudio/**'],
           runtimeCaching: [

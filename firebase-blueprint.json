@@ -1,0 +1,255 @@
+{
+  "entities": {
+    "LiveMatch": {
+      "title": "LiveMatch",
+      "description": "A real-time two-player Chaos Chess match addressed by a 6-character room code. Contains no PII (only non-email display labels and UIDs).",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z2-9]{6}$",
+          "description": "6-character uppercase room code matching the document ID."
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Immutable Firebase Auth UID of the match host."
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Display label of the host (never an email address)."
+        },
+        "hostColor": {
+          "type": "string",
+          "enum": ["w", "b"],
+          "description": "Immutable piece color chosen by the host."
+        },
+        "guestUid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$",
+          "description": "Empty while waiting; immutable Firebase Auth UID of the joining guest once set."
+        },
+        "guestName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40,
+          "description": "Empty while waiting; display label of the guest once joined."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "active", "finished"],
+          "description": "Match lifecycle state. Terminal once set to finished."
+        },
+        "seed": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Immutable deterministic board tile seed."
+        },
+        "cardsEnabled": {
+          "type": "boolean",
+          "description": "Immutable flag indicating whether Chaos Tiles are enabled."
+        },
+        "cardVisibility": {
+          "type": "string",
+          "enum": ["hidden", "revealed"],
+          "description": "Immutable tile visibility mode."
+        },
+        "enabledCardIds": {
+          "type": "array",
+          "description": "Immutable bounded list (0 to 12) of enabled TileEffectId identifiers."
+        },
+        "cardCount": {
+          "type": "integer",
+          "description": "Immutable number of initial Chaos Tiles (2 to 12)."
+        },
+        "midMatchDrops": {
+          "type": "boolean",
+          "description": "Immutable flag enabling mid-match tile drops."
+        },
+        "timeControl": {
+          "type": "string",
+          "enum": ["untimed", "3+2", "5+0", "10+0"],
+          "description": "Immutable match time control identifier."
+        },
+        "turn": {
+          "type": "string",
+          "enum": ["w", "b"],
+          "description": "Active color whose turn it is to move."
+        },
+        "ply": {
+          "type": "integer",
+          "description": "Monotonically increasing ply counter starting at 0 (max 600)."
+        },
+        "lastMoveUci": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 5,
+          "pattern": "^([a-h][1-8][a-h][1-8][qrbn]?)?$",
+          "description": "UCI string of the most recent move, or empty at ply 0."
+        },
+        "resignedBy": {
+          "type": "string",
+          "enum": ["", "w", "b"],
+          "description": "Color that resigned, or empty string."
+        },
+        "winner": {
+          "type": "string",
+          "enum": ["", "w", "b", "draw"],
+          "description": "Final match winner, or empty string while in progress."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest update."
+        }
+      },
+      "required": [
+        "roomCode",
+        "hostUid",
+        "hostName",
+        "hostColor",
+        "guestUid",
+        "guestName",
+        "status",
+        "seed",
+        "cardsEnabled",
+        "cardVisibility",
+        "enabledCardIds",
+        "cardCount",
+        "midMatchDrops",
+        "timeControl",
+        "turn",
+        "ply",
+        "lastMoveUci",
+        "resignedBy",
+        "winner",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LiveMove": {
+      "title": "LiveMove",
+      "description": "An immutable move record appended atomically to a LiveMatch subcollection.",
+      "type": "object",
+      "properties": {
+        "ply": {
+          "type": "integer",
+          "description": "1-based ply number matching the move document ID (1 to 600)."
+        },
+        "byUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the player who submitted the move."
+        },
+        "color": {
+          "type": "string",
+          "enum": ["w", "b"],
+          "description": "Color of the moving player."
+        },
+        "from": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 2,
+          "pattern": "^[a-h][1-8]$",
+          "description": "Origin algebraic square."
+        },
+        "to": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 2,
+          "pattern": "^[a-h][1-8]$",
+          "description": "Destination algebraic square."
+        },
+        "promotion": {
+          "type": "string",
+          "enum": ["", "q", "r", "b", "n"],
+          "description": "Optional promotion piece symbol, or empty string."
+        },
+        "nextTurn": {
+          "type": "string",
+          "enum": ["w", "b"],
+          "description": "Color to move after this ply (allows Tempo Surge double turns)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        }
+      },
+      "required": [
+        "ply",
+        "byUid",
+        "color",
+        "from",
+        "to",
+        "promotion",
+        "nextTurn",
+        "createdAt"
+      ]
+    },
+    "LiveRematch": {
+      "title": "LiveRematch",
+      "description": "Immutable pointer created atomically with a new LiveMatch room when a finished match starts a rematch.",
+      "type": "object",
+      "properties": {
+        "nextRoomCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z2-9]{6}$",
+          "description": "Room code of the newly created rematch LiveMatch."
+        },
+        "requestedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the participant who created the rematch."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        }
+      },
+      "required": ["nextRoomCode", "requestedByUid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/liveMatches/{roomCode}": {
+      "schema": {
+        "$ref": "#/entities/LiveMatch"
+      },
+      "description": "Live two-player Chaos Chess rooms addressed by a 6-character code."
+    },
+    "/liveMatches/{roomCode}/moves/{moveId}": {
+      "schema": {
+        "$ref": "#/entities/LiveMove"
+      },
+      "description": "Immutable move log subcollection synchronized atomically with the parent LiveMatch."
+    },
+    "/liveMatches/{roomCode}/rematches/{rematchId}": {
+      "schema": {
+        "$ref": "#/entities/LiveRematch"
+      },
+      "description": "Immutable rematch link document ('next') created atomically with a fresh LiveMatch room once the parent match is finished."
+    }
+  }
+}

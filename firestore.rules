@@ -1,0 +1,390 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 3: Global Hardened Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Explicitly supports Google Sign-In (verified email required) and Anonymous Guest sessions
+    function isAuthorizedPlayer() {
+      return isSignedIn() && (
+        request.auth.token.firebase.sign_in_provider == 'anonymous' ||
+        request.auth.token.email_verified == true
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z2-9]{6}$');
+    }
+
+    function isValidMoveId(moveId) {
+      return moveId is string && moveId.size() >= 1 && moveId.size() <= 3 && moveId.matches('^[1-9][0-9]{0,2}$');
+    }
+
+    function isValidColor(c) {
+      return c is string && (c == 'w' || c == 'b');
+    }
+
+    function isValidCardIdsList(ids) {
+      return ids is list
+        && ids.size() <= 12
+        && ids.hasOnly([
+          'line_barrier',
+          'chosen_one',
+          'aegis_ward',
+          'shadow_cloak',
+          'tempo_surge',
+          'pawn_ascension',
+          'reinforce',
+          'false_floor',
+          'stasis_snare',
+          'phantom_warp',
+          'shatter_hex',
+          'poison_curse'
+        ]);
+    }
+
+    function isValidLiveMatch(data, roomCode) {
+      return data.keys().hasAll([
+          'roomCode',
+          'hostUid',
+          'hostName',
+          'hostColor',
+          'guestUid',
+          'guestName',
+          'status',
+          'seed',
+          'cardsEnabled',
+          'cardVisibility',
+          'enabledCardIds',
+          'cardCount',
+          'midMatchDrops',
+          'timeControl',
+          'turn',
+          'ply',
+          'lastMoveUci',
+          'resignedBy',
+          'winner',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomCode',
+          'hostUid',
+          'hostName',
+          'hostColor',
+          'guestUid',
+          'guestName',
+          'status',
+          'seed',
+          'cardsEnabled',
+          'cardVisibility',
+          'enabledCardIds',
+          'cardCount',
+          'midMatchDrops',
+          'timeControl',
+          'turn',
+          'ply',
+          'lastMoveUci',
+          'resignedBy',
+          'winner',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.roomCode == roomCode
+        && isValidRoomCode(data.roomCode)
+        && isValidId(data.hostUid)
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 40
+        && isValidColor(data.hostColor)
+        && data.guestUid is string && data.guestUid.size() <= 128 && (data.guestUid == '' || isValidId(data.guestUid))
+        && data.guestName is string && data.guestName.size() <= 40
+        && data.status is string && (data.status == 'waiting' || data.status == 'active' || data.status == 'finished')
+        && data.seed is string && data.seed.size() >= 1 && data.seed.size() <= 32 && data.seed.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.cardsEnabled is bool
+        && data.cardVisibility is string && (data.cardVisibility == 'hidden' || data.cardVisibility == 'revealed')
+        && isValidCardIdsList(data.enabledCardIds)
+        && data.cardCount is int && data.cardCount >= 2 && data.cardCount <= 12
+        && data.midMatchDrops is bool
+        && data.timeControl is string && (data.timeControl == 'untimed' || data.timeControl == '3+2' || data.timeControl == '5+0' || data.timeControl == '10+0')
+        && isValidColor(data.turn)
+        && data.ply is int && data.ply >= 0 && data.ply <= 600
+        && data.lastMoveUci is string && data.lastMoveUci.size() <= 5 && (data.lastMoveUci == '' || data.lastMoveUci.matches('^[a-h][1-8][a-h][1-8][qrbn]?$'))
+        && data.resignedBy is string && (data.resignedBy == '' || data.resignedBy == 'w' || data.resignedBy == 'b')
+        && data.winner is string && (data.winner == '' || data.winner == 'w' || data.winner == 'b' || data.winner == 'draw')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLiveMove(data, moveId) {
+      return data.keys().hasAll([
+          'ply',
+          'byUid',
+          'color',
+          'from',
+          'to',
+          'promotion',
+          'nextTurn',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ply',
+          'byUid',
+          'color',
+          'from',
+          'to',
+          'promotion',
+          'nextTurn',
+          'createdAt'
+        ])
+        && data.ply is int && data.ply >= 1 && data.ply <= 600
+        && string(data.ply) == moveId
+        && isValidId(data.byUid)
+        && data.byUid == request.auth.uid
+        && isValidColor(data.color)
+        && data.from is string && data.from.size() == 2 && data.from.matches('^[a-h][1-8]$')
+        && data.to is string && data.to.size() == 2 && data.to.matches('^[a-h][1-8]$')
+        && data.promotion is string && (data.promotion == '' || data.promotion == 'q' || data.promotion == 'r' || data.promotion == 'b' || data.promotion == 'n')
+        && isValidColor(data.nextTurn)
+        && data.createdAt is timestamp
+        && data.createdAt == request.time;
+    }
+
+    function isValidLiveRematch(data) {
+      return data.keys().hasAll(['nextRoomCode', 'requestedByUid', 'createdAt'])
+        && data.keys().hasOnly(['nextRoomCode', 'requestedByUid', 'createdAt'])
+        && isValidRoomCode(data.nextRoomCode)
+        && isValidId(data.requestedByUid)
+        && data.requestedByUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.createdAt == request.time;
+    }
+
+    function isPlayerSeatForColor(matchData, color) {
+      return (matchData.hostColor == color && matchData.hostUid == request.auth.uid)
+        || (matchData.hostColor != color && matchData.guestUid == request.auth.uid);
+    }
+
+    function isMatchParticipantDoc(matchData) {
+      return matchData.hostUid == request.auth.uid
+        || (matchData.guestUid != '' && matchData.guestUid == request.auth.uid);
+    }
+
+    function getMatch(roomCode) {
+      return get(/databases/$(database)/documents/liveMatches/$(roomCode)).data;
+    }
+
+    function matchExists(roomCode) {
+      return exists(/databases/$(database)/documents/liveMatches/$(roomCode));
+    }
+
+    function getAfterMove(roomCode, ply) {
+      return getAfter(/databases/$(database)/documents/liveMatches/$(roomCode)/moves/$(string(ply))).data;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /liveMatches/{roomCode}
+    // -------------------------------------------------------------------------
+    match /liveMatches/{roomCode} {
+      // No collection-wide listing/scraping of rooms
+      allow list: if false;
+
+      // Single-room lookup allowed only for waiting rooms (to join) or seated participants
+      allow get: if isAuthorizedPlayer()
+        && isValidRoomCode(roomCode)
+        && (
+          resource == null
+          || isMatchParticipantDoc(existing())
+          || (existing().status == 'waiting' && existing().guestUid == '')
+        );
+
+      // Host creates a new waiting room
+      allow create: if isAuthorizedPlayer()
+        && isValidRoomCode(roomCode)
+        && isValidLiveMatch(incoming(), roomCode)
+        && incoming().hostUid == request.auth.uid
+        && incoming().guestUid == ''
+        && incoming().guestName == ''
+        && incoming().status == 'waiting'
+        && incoming().turn == 'w'
+        && incoming().ply == 0
+        && incoming().lastMoveUci == ''
+        && incoming().resignedBy == ''
+        && incoming().winner == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      // Action-Based Updates wrapped by validation blueprint + terminal state lock
+      allow update: if isAuthorizedPlayer()
+        && isValidRoomCode(roomCode)
+        && isValidLiveMatch(incoming(), roomCode)
+        // Terminal State Locking: finished matches are strictly immutable
+        && existing().status != 'finished'
+        // Immortal fields cannot change on any update
+        && incoming().roomCode == existing().roomCode
+        && incoming().hostUid == existing().hostUid
+        && incoming().hostColor == existing().hostColor
+        && incoming().seed == existing().seed
+        && incoming().cardsEnabled == existing().cardsEnabled
+        && incoming().cardVisibility == existing().cardVisibility
+        && incoming().enabledCardIds == existing().enabledCardIds
+        && incoming().cardCount == existing().cardCount
+        && incoming().midMatchDrops == existing().midMatchDrops
+        && incoming().timeControl == existing().timeControl
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Guest joins a waiting room (waiting -> active)
+          (
+            existing().status == 'waiting'
+            && existing().guestUid == ''
+            && request.auth.uid != existing().hostUid
+            && incoming().guestUid == request.auth.uid
+            && incoming().guestName.size() >= 1
+            && incoming().status == 'active'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['guestUid', 'guestName', 'status', 'updatedAt'])
+          )
+          ||
+          // Action 2: Active player commits a move atomically with /moves/{nextPly}
+          (
+            existing().status == 'active'
+            && existing().guestUid != ''
+            && incoming().guestUid == existing().guestUid
+            && isPlayerSeatForColor(existing(), existing().turn)
+            && incoming().ply == existing().ply + 1
+            && incoming().lastMoveUci != ''
+            && (
+              (incoming().status == 'active' && incoming().winner == '')
+              || (incoming().status == 'finished' && incoming().winner != '')
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ply', 'turn', 'lastMoveUci', 'status', 'winner', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/liveMatches/$(roomCode)/moves/$(string(incoming().ply)))
+            && getAfterMove(roomCode, incoming().ply).byUid == request.auth.uid
+            && getAfterMove(roomCode, incoming().ply).ply == incoming().ply
+            && getAfterMove(roomCode, incoming().ply).nextTurn == incoming().turn
+            && incoming().lastMoveUci == (
+              getAfterMove(roomCode, incoming().ply).from
+              + getAfterMove(roomCode, incoming().ply).to
+              + getAfterMove(roomCode, incoming().ply).promotion
+            )
+          )
+          ||
+          // Action 3: Seated participant resigns an active match (active -> finished)
+          (
+            existing().status == 'active'
+            && existing().guestUid != ''
+            && incoming().guestUid == existing().guestUid
+            && isMatchParticipantDoc(existing())
+            && incoming().status == 'finished'
+            && isValidColor(incoming().resignedBy)
+            && isPlayerSeatForColor(existing(), incoming().resignedBy)
+            && incoming().winner == (incoming().resignedBy == 'w' ? 'b' : 'w')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resignedBy', 'winner', 'updatedAt'])
+          )
+          ||
+          // Action 4: Active-turn player flags on time in a timed match (active -> finished)
+          (
+            existing().status == 'active'
+            && existing().guestUid != ''
+            && existing().timeControl != 'untimed'
+            && incoming().guestUid == existing().guestUid
+            && isPlayerSeatForColor(existing(), existing().turn)
+            && incoming().status == 'finished'
+            && incoming().winner == (existing().turn == 'w' ? 'b' : 'w')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'winner', 'updatedAt'])
+          )
+          ||
+          // Action 5: Host cancels their own waiting room before anyone joins (waiting -> finished)
+          (
+            existing().status == 'waiting'
+            && existing().guestUid == ''
+            && existing().hostUid == request.auth.uid
+            && incoming().status == 'finished'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+
+      // -----------------------------------------------------------------------
+      // Subcollection: /liveMatches/{roomCode}/moves/{moveId}
+      // -----------------------------------------------------------------------
+      match /moves/{moveId} {
+        allow get: if isAuthorizedPlayer()
+          && isValidRoomCode(roomCode)
+          && isValidMoveId(moveId)
+          && matchExists(roomCode)
+          && isMatchParticipantDoc(getMatch(roomCode));
+
+        // Master Gate lookup keyed on bound parent wildcard roomCode (1 read per query)
+        allow list: if isAuthorizedPlayer()
+          && isValidRoomCode(roomCode)
+          && matchExists(roomCode)
+          && isMatchParticipantDoc(getMatch(roomCode));
+
+        // Atomic move creation synced with parent LiveMatch
+        allow create: if isAuthorizedPlayer()
+          && isValidRoomCode(roomCode)
+          && isValidMoveId(moveId)
+          && isValidLiveMove(incoming(), moveId)
+          && matchExists(roomCode)
+          && getMatch(roomCode).status == 'active'
+          && getMatch(roomCode).guestUid != ''
+          && incoming().color == getMatch(roomCode).turn
+          && incoming().ply == getMatch(roomCode).ply + 1
+          && isPlayerSeatForColor(getMatch(roomCode), incoming().color)
+          && getAfter(/databases/$(database)/documents/liveMatches/$(roomCode)).data.ply == incoming().ply
+          && getAfter(/databases/$(database)/documents/liveMatches/$(roomCode)).data.turn == incoming().nextTurn;
+
+        allow update, delete: if false;
+      }
+
+      // -----------------------------------------------------------------------
+      // Subcollection: /liveMatches/{roomCode}/rematches/{rematchId}
+      // -----------------------------------------------------------------------
+      match /rematches/{rematchId} {
+        allow get: if isAuthorizedPlayer()
+          && isValidRoomCode(roomCode)
+          && rematchId == 'next'
+          && matchExists(roomCode)
+          && isMatchParticipantDoc(getMatch(roomCode));
+
+        allow list: if false;
+
+        allow create: if isAuthorizedPlayer()
+          && isValidRoomCode(roomCode)
+          && rematchId == 'next'
+          && isValidLiveRematch(incoming())
+          && matchExists(roomCode)
+          && getMatch(roomCode).status == 'finished'
+          && getMatch(roomCode).guestUid != ''
+          && isMatchParticipantDoc(getMatch(roomCode))
+          && incoming().nextRoomCode != roomCode
+          && existsAfter(/databases/$(database)/documents/liveMatches/$(incoming().nextRoomCode))
+          && getAfter(/databases/$(database)/documents/liveMatches/$(incoming().nextRoomCode)).data.hostUid == request.auth.uid;
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}

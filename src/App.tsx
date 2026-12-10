@@ -108,11 +108,29 @@ import {
   persistBotMatchState,
   savePrefs,
 } from './utils/storage';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
-  ServerlessP2PClient,
-  type P2PConnectionStatus,
-  type P2PMessage,
-} from './utils/webrtcP2P';
+  auth,
+  signInAsGuest,
+  signInWithGoogle,
+  signOutUser,
+} from './firebase';
+import {
+  cancelWaitingRoom,
+  commitLiveMove,
+  createLiveRematch,
+  createLiveRoom,
+  extractRoomCodeFromHash,
+  flagLiveMatchTimeout,
+  joinLiveRoom,
+  loadLastRoomCode,
+  resignLiveMatch,
+  saveLastRoomCode,
+  subscribeToLiveMatch,
+  type LiveMatchDoc,
+  type LiveMoveDoc,
+  type LiveRoomStatus,
+} from './utils/firebaseLiveMatch';
 import { BotEmblem } from './components/BotEmblem';
 import { BotsView } from './components/BotsView';
 import { ChessBoard } from './components/ChessBoard';
@@ -161,7 +179,11 @@ export default function App() {
   const pendingFirstTimeIntroRef = useRef<boolean>(
     !hasSeenIntro() &&
       !restoredMatch &&
-      !(typeof window !== 'undefined' && decodeDuelFromHash(window.location.hash))
+      !(
+        typeof window !== 'undefined' &&
+        (decodeDuelFromHash(window.location.hash) ||
+          extractRoomCodeFromHash(window.location.hash))
+      )
   );
   const [darkMode, setDarkMode] = useState<boolean>(initialPrefs.darkMode);
   const [boardThemeId, setBoardThemeId] = useState<BoardThemeId>(initialPrefs.themeId);
@@ -304,13 +326,22 @@ export default function App() {
   const [linkCopied, setLinkCopied] = useState(false);
   const [pgnCopied, setPgnCopied] = useState(false);
 
-  // Link Duel local seat ownership & Serverless WebRTC P2P
+  // Link Duel local seat ownership & Firebase Cloud Live Match
   const [linkMyColor, setLinkMyColor] = useState<Color>('w');
-  const p2pRef = useRef<ServerlessP2PClient | null>(null);
-  const [p2pStatus, setP2pStatus] = useState<P2PConnectionStatus>('idle');
-  const [p2pMyColor, setP2pMyColor] = useState<Color>('w');
-  const [p2pOfferCode, setP2pOfferCode] = useState('');
-  const [p2pGeneratedAnswer, setP2pGeneratedAnswer] = useState('');
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [liveRoomCode, setLiveRoomCode] = useState<string | null>(null);
+  const [liveMatchDoc, setLiveMatchDoc] = useState<LiveMatchDoc | null>(null);
+  const [liveRoomStatus, setLiveRoomStatus] = useState<'idle' | LiveRoomStatus>('idle');
+  const [liveMyColor, setLiveMyColor] = useState<Color>('w');
+  const [liveOpponentName, setLiveOpponentName] = useState<string>('Opponent');
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [lastRoomCode, setLastRoomCode] = useState<string | null>(() => loadLastRoomCode());
+  const [pendingInviteRoomCode, setPendingInviteRoomCode] = useState<string | null>(() =>
+    typeof window !== 'undefined' ? extractRoomCodeFromHash(window.location.hash) : null
+  );
+  const initializedLiveKeyRef = useRef<string | null>(null);
+  const joinedRematchRef = useRef<string | null>(null);
 
   // Persist visual preferences & sync dark class + PWA theme-color
   useEffect(() => {
@@ -449,6 +480,11 @@ export default function App() {
           setGameState('GAME_OVER');
           setShowGameOverModal(true);
           soundEngine.playTimeout();
+          if (config.mode === 'p2p' && liveRoomCode && currentTurn === liveMyColor) {
+            void flagLiveMatchTimeout(liveRoomCode, currentTurn).catch(() => {
+              // Ignore if opponent already closed the match
+            });
+          }
           return { ...prev, [currentTurn]: 0 };
         }
         return { ...prev, [currentTurn]: remaining };
@@ -458,11 +494,14 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [
     clocks !== null,
+    config.mode,
     config.timeControl,
     currentTurn,
     dealingState.active,
     gameState,
+    liveMyColor,
     livePly,
+    liveRoomCode,
     showIntro,
     showSplash,
   ]);
@@ -547,7 +586,7 @@ export default function App() {
       );
     } else {
       if (config.mode === 'p2p') {
-        outcome = winnerColor === null ? 'draw' : winnerColor === p2pMyColor ? 'win' : 'loss';
+        outcome = winnerColor === null ? 'draw' : winnerColor === liveMyColor ? 'win' : 'loss';
       } else {
         outcome = winnerColor === null ? 'draw' : 'finished';
       }
@@ -563,12 +602,14 @@ export default function App() {
         ? 'Pass & Play'
         : config.mode === 'link'
           ? 'Link Duel'
-          : 'Live Opponent';
+          : liveOpponentName || 'Live Opponent';
     const opponentSub = bot
       ? bot.isBoss
         ? 'Boss'
         : `${bot.elo}`
-      : undefined;
+      : config.mode === 'p2p' && liveRoomCode
+        ? `Room ${liveRoomCode}`
+        : undefined;
 
     const savedRecord: SavedGameRecord = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -577,7 +618,7 @@ export default function App() {
       botId: bot?.id,
       opponentName,
       opponentSub,
-      playerColor: config.mode === 'p2p' ? p2pMyColor : config.playerColor,
+      playerColor: config.mode === 'p2p' ? liveMyColor : config.playerColor,
       outcome,
       resultLabel,
       moveCount: liveSnap.moves.length,
@@ -598,9 +639,11 @@ export default function App() {
     gameState,
     isArchivedReview,
     liveChess,
+    liveMyColor,
+    liveOpponentName,
     livePly,
+    liveRoomCode,
     liveSnap,
-    p2pMyColor,
     resignedBy,
     timedOutBy,
     timeline,
@@ -1005,16 +1048,21 @@ export default function App() {
   loadDuelRef.current = loadDuelFromString;
 
   useEffect(() => {
-    if (window.location.hash.includes('duel=')) {
-      loadDuelRef.current(window.location.hash);
-    }
-    const onHashChange = () => {
+    const processHash = () => {
       if (window.location.hash.includes('duel=')) {
         loadDuelRef.current(window.location.hash);
+        return;
+      }
+      const roomFromHash = extractRoomCodeFromHash(window.location.hash);
+      if (roomFromHash) {
+        setPendingInviteRoomCode(roomFromHash);
+        setActiveTab('multiplayer');
+        setShowIntro(false);
       }
     };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    processHash();
+    window.addEventListener('hashchange', processHash);
+    return () => window.removeEventListener('hashchange', processHash);
   }, []);
 
   // Commit a move from user, bot, or P2P peer
@@ -1088,8 +1136,43 @@ export default function App() {
         setShowGameOverModal(true);
       }
 
-      if (config.mode === 'p2p' && !isRemote) {
-        p2pRef.current?.send({ type: 'move', from, to, promotion });
+      if (config.mode === 'p2p' && !isRemote && liveRoomCode && authUser) {
+        const nextChess = new Chess(res.next.fen);
+        const nextTurn = nextChess.turn();
+        const isCheckmate =
+          res.next.isGameOver &&
+          isChaosCheckmate(nextChess, {
+            stasisLock: res.next.stasisLock,
+            lineBarrier: res.next.lineBarrier,
+            shadowCloak: res.next.shadowCloak,
+            chosenOne: res.next.chosenOne,
+            wards: res.next.wards,
+          });
+        const winner: '' | Color | 'draw' = res.next.isGameOver
+          ? isCheckmate
+            ? nextTurn === 'w'
+              ? 'b'
+              : 'w'
+            : 'draw'
+          : '';
+        void commitLiveMove({
+          roomCode: liveRoomCode,
+          user: authUser,
+          ply: nextTimeline.length - 1,
+          color: moverColor,
+          from,
+          to,
+          promotion,
+          nextTurn,
+          isGameOver: res.next.isGameOver,
+          winner,
+        }).catch((err) => {
+          setStatusHint(
+            err instanceof Error && err.message.toLowerCase().includes('quota')
+              ? err.message
+              : 'Could not sync move to cloud room. Check your connection.'
+          );
+        });
       }
 
       if (config.mode === 'link') {
@@ -1117,83 +1200,218 @@ export default function App() {
 
       return true;
     },
-    [applyMoveToState, config, gameState, linkMyColor, runDealingChoreography, timeline]
+    [
+      applyMoveToState,
+      authUser,
+      config,
+      gameState,
+      linkMyColor,
+      liveRoomCode,
+      runDealingChoreography,
+      timeline,
+    ]
   );
 
-  // Keep latest P2P message handler bound
-  const p2pHandlerRef = useRef<(msg: P2PMessage) => void>(() => {});
-  p2pHandlerRef.current = (msg: P2PMessage) => {
-    if (msg.type === 'init') {
-      const guestColor: Color = msg.hostColor === 'w' ? 'b' : 'w';
-      setP2pMyColor(guestColor);
-      setP2pOfferCode('');
-      setP2pGeneratedAnswer('');
-      startMatch({
-        mode: 'p2p',
-        botId: config.botId,
-        playerColor: guestColor,
-        autoFlipLocal: false,
-        cardsEnabled: msg.cardsEnabled,
-        cardVisibility: msg.cardVisibility,
-        enabledCardIds: msg.enabledCardIds,
-        cardCount: msg.cardCount,
-        midMatchDrops: Boolean(msg.midMatchDrops),
-        timeControl: msg.timeControl ?? 'untimed',
-        seed: msg.seed,
-      });
-      setStatusHint('Connected live via P2P. Match ready.');
-    } else if (msg.type === 'move') {
-      commitMove(msg.from, msg.to, msg.promotion, true);
-    } else if (msg.type === 'resign') {
-      setResignedBy(msg.color);
-      setGameState('GAME_OVER');
-      setShowGameOverModal(true);
-      soundEngine.playGameOver();
-    } else if (msg.type === 'rematch') {
-      startMatch({ ...config, seed: msg.seed });
-      setStatusHint('Opponent started a rematch.');
+  // Firebase Auth readiness gate
+  useEffect(() => {
+    if (!auth) {
+      setAuthReady(true);
+      return;
     }
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user);
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, []);
+
+  const handleJoinLiveRoomByCode = useCallback(
+    async (rawCode: string) => {
+      if (!authUser) {
+        throw new Error('Sign in with Google or continue as Guest first.');
+      }
+      setLiveError(null);
+      const { roomCode, myColor, match } = await joinLiveRoom(rawCode, authUser);
+      initializedLiveKeyRef.current = null;
+      joinedRematchRef.current = null;
+      setLiveMyColor(myColor);
+      setLiveRoomCode(roomCode);
+      setLastRoomCode(roomCode);
+      setLiveMatchDoc(match);
+      setLiveRoomStatus(match.status);
+      setLiveOpponentName(
+        match.hostUid === authUser.uid
+          ? match.guestName || 'Opponent'
+          : match.hostName || 'Opponent'
+      );
+      setPendingInviteRoomCode(null);
+      if (window.location.hash.includes('room=')) {
+        window.history.replaceState(null, '', window.location.pathname);
+      }
+    },
+    [authUser]
+  );
+
+  // Auto-join an invited #room=XXXXXX once authenticated
+  useEffect(() => {
+    if (!authReady || !authUser || !pendingInviteRoomCode) return;
+    const code = pendingInviteRoomCode;
+    setPendingInviteRoomCode(null);
+    void handleJoinLiveRoomByCode(code).catch((err) => {
+      setLiveError(err instanceof Error ? err.message : 'Could not join invited room.');
+      setActiveTab('multiplayer');
+    });
+  }, [authReady, authUser, handleJoinLiveRoomByCode, pendingInviteRoomCode]);
+
+  // Keep latest callbacks/state in a ref so the Firestore onSnapshot listener never churns
+  const liveSyncRef = useRef({
+    config,
+    timeline,
+    gameState,
+    commitMove,
+    startMatch,
+    handleJoinLiveRoomByCode,
+  });
+  liveSyncRef.current = {
+    config,
+    timeline,
+    gameState,
+    commitMove,
+    startMatch,
+    handleJoinLiveRoomByCode,
   };
 
-  const ensureP2PClient = useCallback(() => {
-    if (!p2pRef.current) {
-      p2pRef.current = new ServerlessP2PClient();
-    }
-    p2pRef.current.setHandlers(
-      (msg) => p2pHandlerRef.current(msg),
-      (status) => setP2pStatus(status)
-    );
-    return p2pRef.current;
-  }, []);
+  const activeLiveConfigRef = useRef<MatchConfig | null>(null);
 
+  // Real-time Firestore subscription for the active Live Match room
+  const authUid = authUser?.uid ?? null;
   useEffect(() => {
-    return () => {
-      p2pRef.current?.close();
-    };
-  }, []);
+    if (!authReady || !authUid || !liveRoomCode) return;
 
-  const pendingHostInitRef = useRef<MatchConfig | null>(null);
-  useEffect(() => {
-    if (p2pStatus === 'connected' && pendingHostInitRef.current) {
-      const hostCfg = pendingHostInitRef.current;
-      pendingHostInitRef.current = null;
-      setP2pOfferCode('');
-      setP2pGeneratedAnswer('');
-      p2pRef.current?.send({
-        type: 'init',
-        hostColor: hostCfg.playerColor,
-        seed: hostCfg.seed,
-        cardsEnabled: hostCfg.cardsEnabled,
-        cardVisibility: hostCfg.cardVisibility,
-        enabledCardIds: hostCfg.enabledCardIds,
-        cardCount: hostCfg.cardCount,
-        midMatchDrops: hostCfg.midMatchDrops,
-        timeControl: hostCfg.timeControl,
-      });
-      startMatch(hostCfg);
-      setStatusHint('Connected live. Match ready.');
-    }
-  }, [p2pStatus, startMatch]);
+    const unsubscribe = subscribeToLiveMatch({
+      roomCode: liveRoomCode,
+      uid: authUid,
+      onMatch: (match) => {
+        const latest = liveSyncRef.current;
+        const myColor: Color =
+          match.hostUid === authUid ? match.hostColor : match.hostColor === 'w' ? 'b' : 'w';
+        const oppName =
+          match.hostUid === authUid
+            ? match.guestName || 'Opponent'
+            : match.hostName || 'Opponent';
+
+        setLiveMatchDoc(match);
+        setLiveRoomStatus(match.status);
+        setLiveMyColor(myColor);
+        setLiveOpponentName(oppName);
+
+        const matchKey = `${match.roomCode}:${match.seed}`;
+        if (
+          (match.status === 'active' || match.status === 'finished') &&
+          match.guestUid !== '' &&
+          initializedLiveKeyRef.current !== matchKey
+        ) {
+          initializedLiveKeyRef.current = matchKey;
+          const liveCfg: MatchConfig = {
+            mode: 'p2p',
+            botId: latest.config.botId,
+            playerColor: myColor,
+            autoFlipLocal: false,
+            cardsEnabled: match.cardsEnabled,
+            cardVisibility: match.cardVisibility,
+            enabledCardIds:
+              match.enabledCardIds.length > 0 ? match.enabledCardIds : [...ALL_TILE_EFFECT_IDS],
+            cardCount: match.cardCount,
+            midMatchDrops: match.midMatchDrops,
+            timeControl: match.timeControl,
+            seed: match.seed,
+          };
+          activeLiveConfigRef.current = liveCfg;
+          latest.startMatch(liveCfg);
+          setStatusHint(`Live match in room ${match.roomCode} vs ${oppName}.`);
+        }
+
+        if (match.status === 'finished' && latest.gameState === 'PLAYING') {
+          if (match.resignedBy) {
+            setResignedBy(match.resignedBy);
+            setGameState('GAME_OVER');
+            setShowGameOverModal(true);
+            soundEngine.playGameOver();
+          } else if (
+            (match.winner === 'w' || match.winner === 'b') &&
+            match.ply === latest.timeline.length - 1
+          ) {
+            setTimedOutBy(match.winner === 'w' ? 'b' : 'w');
+            setGameState('GAME_OVER');
+            setShowGameOverModal(true);
+            soundEngine.playTimeout();
+          }
+        }
+      },
+      onMoves: (moves: LiveMoveDoc[]) => {
+        const latest = liveSyncRef.current;
+        const liveCfg = activeLiveConfigRef.current;
+        if (!liveCfg) return;
+        const isAlreadyLive =
+          latest.config.mode === 'p2p' && latest.config.seed === liveCfg.seed;
+        const currentPly = isAlreadyLive ? latest.timeline.length - 1 : 0;
+        if (moves.length <= currentPly) return;
+
+        // Incremental single move from opponent (preserves animations, tile reveals & sound)
+        if (isAlreadyLive && moves.length === currentPly + 1) {
+          const nextMove = moves[moves.length - 1];
+          if (nextMove && nextMove.ply === currentPly + 1) {
+            latest.commitMove(
+              nextMove.from,
+              nextMove.to,
+              nextMove.promotion ? nextMove.promotion : undefined,
+              true
+            );
+          }
+          return;
+        }
+
+        // Catch-up replay when rejoining/refreshing an in-progress live room
+        const tokens = moves.map((m) => `${m.from}${m.to}${m.promotion || ''}`);
+        const replayed = replayDuelTokens(tokens, liveCfg, {
+          pickKillStyle: pickRandomKillStyle,
+        });
+        if (replayed.valid) {
+          setTimeline(replayed.timeline);
+          setViewPly(replayed.timeline.length - 1);
+          if (replayed.isGameOver) {
+            setGameState('GAME_OVER');
+            setShowGameOverModal(true);
+          }
+        }
+      },
+      onRematch: (rematch) => {
+        if (
+          rematch.requestedByUid !== authUid &&
+          joinedRematchRef.current !== rematch.nextRoomCode
+        ) {
+          joinedRematchRef.current = rematch.nextRoomCode;
+          void liveSyncRef.current
+            .handleJoinLiveRoomByCode(rematch.nextRoomCode)
+            .then(() => {
+              setStatusHint(`Opponent started a rematch (Room ${rematch.nextRoomCode}).`);
+            })
+            .catch(() => {
+              setStatusHint(`Opponent started rematch room ${rematch.nextRoomCode}.`);
+            });
+        }
+      },
+      onError: (err) => {
+        setLiveError(
+          err.message.toLowerCase().includes('quota')
+            ? 'Daily Firebase quota exceeded. Offline modes remain available.'
+            : 'Live match connection interrupted. Tap Rejoin if needed.'
+        );
+      },
+    });
+
+    return unsubscribe;
+  }, [authReady, authUid, liveRoomCode]);
 
   // Bot turn runner (tile-aware on Revealed boards, deliberately paced so players can follow moves & tile triggers)
   useEffect(() => {
@@ -1316,7 +1534,7 @@ export default function App() {
       return false;
     }
     if (config.mode === 'bot') return currentTurn === config.playerColor;
-    if (config.mode === 'p2p') return p2pStatus === 'connected' && currentTurn === p2pMyColor;
+    if (config.mode === 'p2p') return liveRoomStatus === 'active' && currentTurn === liveMyColor;
     if (config.mode === 'link') return currentTurn === linkMyColor;
     return true;
   }, [
@@ -1328,8 +1546,8 @@ export default function App() {
     gameState,
     isReviewingHistory,
     linkMyColor,
-    p2pMyColor,
-    p2pStatus,
+    liveMyColor,
+    liveRoomStatus,
   ]);
 
   const handleResign = () => {
@@ -1338,7 +1556,7 @@ export default function App() {
       config.mode === 'bot'
         ? config.playerColor
         : config.mode === 'p2p'
-          ? p2pMyColor
+          ? liveMyColor
           : config.mode === 'link'
             ? linkMyColor
             : currentTurn;
@@ -1346,16 +1564,38 @@ export default function App() {
     setGameState('GAME_OVER');
     setShowGameOverModal(true);
     soundEngine.playGameOver();
-    if (config.mode === 'p2p') {
-      p2pRef.current?.send({ type: 'resign', color: resigningColor });
+    if (config.mode === 'p2p' && liveRoomCode) {
+      void resignLiveMatch(liveRoomCode, resigningColor).catch(() => {
+        setStatusHint('Could not sync resignation to the cloud room.');
+      });
     }
   };
 
   const handlePlayAgain = () => {
     const newSeed = generateSeed();
-    if (config.mode === 'p2p' && p2pStatus === 'connected') {
-      p2pRef.current?.send({ type: 'rematch', seed: newSeed });
-      startMatch({ ...config, seed: newSeed });
+    if (config.mode === 'p2p' && liveRoomCode && liveMatchDoc && authUser) {
+      void createLiveRematch({
+        prevRoomCode: liveRoomCode,
+        prevMatch: liveMatchDoc,
+        user: authUser,
+        newSeed,
+      })
+        .then(({ nextRoomCode, nextMatch }) => {
+          initializedLiveKeyRef.current = null;
+          joinedRematchRef.current = nextRoomCode;
+          setLiveRoomCode(nextRoomCode);
+          setLastRoomCode(nextRoomCode);
+          setLiveMatchDoc(nextMatch);
+          setLiveRoomStatus('waiting');
+          setLiveMyColor(nextMatch.hostColor);
+          setShowGameOverModal(false);
+          setStatusHint(`Rematch room ${nextRoomCode} created — waiting for opponent...`);
+        })
+        .catch((err) => {
+          setStatusHint(
+            err instanceof Error ? err.message : 'Could not create rematch room.'
+          );
+        });
       return;
     }
     startMatch({
@@ -1589,9 +1829,10 @@ export default function App() {
       };
     }
     if (config.mode === 'p2p') {
-      return side === p2pMyColor
-        ? { name: 'You', sub: 'Live Match', shortSub: 'Live' }
-        : { name: 'Opponent', sub: 'Live Match', shortSub: 'Live' };
+      const roomLabel = liveRoomCode ? `Room ${liveRoomCode}` : 'Live Match';
+      return side === liveMyColor
+        ? { name: 'You', sub: roomLabel, shortSub: liveRoomCode ?? 'Live' }
+        : { name: liveOpponentName || 'Opponent', sub: roomLabel, shortSub: 'Live' };
     }
     if (config.mode === 'link') {
       const sideLabel = side === 'w' ? 'White' : 'Black';
@@ -1619,7 +1860,7 @@ export default function App() {
     const isBotSide = config.mode === 'bot' && side !== config.playerColor;
     const isHumanYou =
       (config.mode === 'bot' && side === config.playerColor) ||
-      (config.mode === 'p2p' && side === p2pMyColor) ||
+      (config.mode === 'p2p' && side === liveMyColor) ||
       (config.mode === 'link' && side === linkMyColor);
     const sideMs = clocks ? clocks[side] : null;
     const lowClock = sideMs !== null && sideMs <= 30_000;
@@ -2533,9 +2774,29 @@ export default function App() {
           <MultiplayerView
             cardsEnabled={config.cardsEnabled}
             timeControl={config.timeControl}
-            p2pStatus={p2pStatus}
-            p2pOfferCode={p2pOfferCode}
-            p2pGeneratedAnswer={p2pGeneratedAnswer}
+            authReady={authReady}
+            authUser={authUser}
+            liveRoomCode={liveRoomCode}
+            liveRoomStatus={liveRoomStatus}
+            pendingInviteRoomCode={pendingInviteRoomCode}
+            lastRoomCode={lastRoomCode}
+            liveError={liveError}
+            onClearLiveError={() => setLiveError(null)}
+            onSignInGoogle={async () => {
+              await signInWithGoogle();
+            }}
+            onSignInGuest={async () => {
+              await signInAsGuest();
+            }}
+            onSignOut={async () => {
+              setLiveRoomCode(null);
+              setLiveMatchDoc(null);
+              setLiveRoomStatus('idle');
+              initializedLiveKeyRef.current = null;
+              saveLastRoomCode(null);
+              setLastRoomCode(null);
+              await signOutUser();
+            }}
             onStartLocalMatch={(autoFlipLocal, withCards, timeControl: TimeControlId) => {
               startMatch({
                 ...config,
@@ -2572,37 +2833,42 @@ export default function App() {
               }
             }}
             onOpenDuelLink={loadDuelFromString}
-            onCreateP2PHost={async (hostColor, withCards, timeControl: TimeControlId) => {
-              const client = ensureP2PClient();
-              setP2pMyColor(hostColor);
-              setP2pGeneratedAnswer('');
-              pendingHostInitRef.current = {
-                ...config,
-                mode: 'p2p',
-                playerColor: hostColor,
+            onCreateLiveRoom={async (hostColor, withCards, timeControl: TimeControlId) => {
+              if (!authUser) {
+                throw new Error('Sign in with Google or continue as Guest first.');
+              }
+              setLiveError(null);
+              const { roomCode, match } = await createLiveRoom({
+                user: authUser,
+                hostColor,
+                seed: generateSeed(),
                 cardsEnabled: withCards,
                 cardVisibility: setup.cardVisibility,
                 enabledCardIds: setup.enabledCardIds,
                 cardCount: setup.cardCount,
                 midMatchDrops: setup.midMatchDrops,
                 timeControl,
-                seed: generateSeed(),
-              };
-              const offer = await client.createHostOffer();
-              setP2pOfferCode(offer);
-              return offer;
+              });
+              initializedLiveKeyRef.current = null;
+              joinedRematchRef.current = null;
+              setLiveMyColor(hostColor);
+              setLiveRoomCode(roomCode);
+              setLastRoomCode(roomCode);
+              setLiveMatchDoc(match);
+              setLiveRoomStatus('waiting');
+              return roomCode;
             }}
-            onAcceptP2PAnswer={async (answerCode) => {
-              const client = ensureP2PClient();
-              await client.acceptGuestAnswer(answerCode);
+            onJoinLiveRoom={handleJoinLiveRoomByCode}
+            onCancelLiveRoom={async () => {
+              if (!liveRoomCode) return;
+              const codeToCancel = liveRoomCode;
+              setLiveRoomCode(null);
+              setLiveMatchDoc(null);
+              setLiveRoomStatus('idle');
+              setLastRoomCode(null);
+              await cancelWaitingRoom(codeToCancel);
             }}
-            onJoinP2POffer={async (offerCode) => {
-              const client = ensureP2PClient();
-              setP2pOfferCode('');
-              const answer = await client.joinWithOffer(offerCode);
-              setP2pGeneratedAnswer(answer);
-              return answer;
-            }}
+            onReturnToLiveBoard={() => setActiveTab('play')}
           />
         )}
 
