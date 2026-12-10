@@ -65,7 +65,6 @@ interface GameMasterDealerOverlayProps {
   tiles: BoardTrap[];
   orientation: Color;
   activeIndex: number; // -1 entering, 0..tiles.length-1 placing tile i, >= tiles.length exiting
-  placedInBatch?: number;
   isStamping: boolean;
   isMidMatch?: boolean;
 }
@@ -78,7 +77,6 @@ export const GameMasterDealerOverlay: React.FC<GameMasterDealerOverlayProps> = (
   tiles,
   orientation,
   activeIndex,
-  placedInBatch = 0,
   isStamping,
   isMidMatch = false,
 }) => {
@@ -119,45 +117,12 @@ export const GameMasterDealerOverlay: React.FC<GameMasterDealerOverlayProps> = (
       ? 'duration-135'
       : 'duration-190';
 
-  const stampedSoFar = isMidMatch ? tiles.slice(0, placedInBatch) : [];
-
   return (
     <div
       className="absolute inset-0 z-30 pointer-events-none overflow-hidden"
       style={{ perspective: '760px' }}
       aria-hidden="true"
     >
-      {/* Mid-match targeting frame while glove glides over the square before stamping */}
-      {isMidMatch && currentTile && !isStamping && (
-        <div
-          key={`aim-${currentTile.square}-${activeIndex}`}
-          className="absolute w-[12.5%] h-[12.5%] pointer-events-none p-1"
-          style={{
-            left: `${target.x - 6.25}%`,
-            top: `${target.y - 6.25}%`,
-          }}
-        >
-          <span className="block w-full h-full rounded-md border-2 border-dashed border-amber-400/90 bg-amber-400/15" />
-        </div>
-      )}
-
-      {/* Persistent luminous marker on every mid-match tile stamped in this batch */}
-      {stampedSoFar.map((t, idx) => {
-        const pos = squareToPercent(t.square, orientation);
-        return (
-          <div
-            key={`placed-${t.square}-${idx}`}
-            className="absolute w-[12.5%] h-[12.5%] pointer-events-none p-0.5"
-            style={{
-              left: `${pos.x - 6.25}%`,
-              top: `${pos.y - 6.25}%`,
-            }}
-          >
-            <span className="block w-full h-full rounded-md ring-2 ring-inset ring-teal-400 bg-teal-400/20 shadow-[inset_0_0_14px_rgba(45,212,191,0.45)]" />
-          </div>
-        );
-      })}
-
       {/* Crisp teal sealing ripple right on the stamped square */}
       {currentTile && isStamping && (
         <div

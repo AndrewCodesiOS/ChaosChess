@@ -13,8 +13,11 @@ import {
 import {
   STATS_KEY,
   STATS_SCHEMA_VERSION,
+  applyMatchResultToStats,
+  getDailyStreakStatus,
   loadPlayerStats,
   migratePlayerStats,
+  recordDailyStreakCompletion,
 } from '../utils/stats';
 import {
   DEFAULT_PREFS,
@@ -153,8 +156,8 @@ describe('Resilient saved games & explicit localStorage schema migrations', () =
     });
   });
 
-  describe('Player statistics migrations (v1 -> v2 & malformed field clamping)', () => {
-    it('migrates older unversioned stats missing newer counters and boolean defeatedBots', () => {
+  describe('Player statistics migrations (v1/v2 -> v3 & daily streak progression)', () => {
+    it('migrates older unversioned stats missing newer counters, daily streak fields, and boolean defeatedBots', () => {
       const storage = createMemoryStorage();
       storage.setItem(
         STATS_KEY,
@@ -177,6 +180,9 @@ describe('Resilient saved games & explicit localStorage schema migrations', () =
       expect(stats.gamesPlayed).toBe(5);
       expect(stats.wins).toBe(3);
       expect(stats.bestStreak).toBe(2); // repaired invariant: bestStreak >= currentStreak
+      expect(stats.dailyStreak).toBe(0);
+      expect(stats.bestDailyStreak).toBe(0);
+      expect(stats.lastCompletedDay).toBeNull();
       expect(stats.classicWins).toBe(0);
       expect(stats.chaosWins).toBe(0);
       expect(stats.totalMovesPlayed).toBe(0);
@@ -190,14 +196,18 @@ describe('Resilient saved games & explicit localStorage schema migrations', () =
       expect(persisted.v).toBe(STATS_SCHEMA_VERSION);
     });
 
-    it('clamps negative, NaN, and Infinity stats counters safely and handles corrupt JSON', () => {
+    it('clamps negative, NaN, Infinity counters and repairs invalid daily streak payloads', () => {
       const { stats } = migratePlayerStats({
+        v: 2,
         gamesPlayed: -4,
         wins: 2.9,
         losses: Number.NaN,
         draws: '1',
         currentStreak: -10,
         bestStreak: Infinity,
+        dailyStreak: 4,
+        bestDailyStreak: 2,
+        lastCompletedDay: '2026-02-30', // impossible calendar date
         tilesTriggered: 'abc',
       });
 
@@ -207,11 +217,111 @@ describe('Resilient saved games & explicit localStorage schema migrations', () =
       expect(stats.gamesPlayed).toBe(3); // repaired >= wins + losses + draws
       expect(stats.currentStreak).toBe(0);
       expect(stats.bestStreak).toBe(0);
+      expect(stats.dailyStreak).toBe(0); // cleared because lastCompletedDay was invalid
+      expect(stats.lastCompletedDay).toBeNull();
+      expect(stats.bestDailyStreak).toBe(2);
       expect(stats.tilesTriggered).toBe(0);
+
+      const repairedValid = migratePlayerStats({
+        v: 3,
+        dailyStreak: 5,
+        bestDailyStreak: 3, // inconsistent < dailyStreak
+        lastCompletedDay: '2026-05-14',
+      }).stats;
+      expect(repairedValid.dailyStreak).toBe(5);
+      expect(repairedValid.bestDailyStreak).toBe(5);
+      expect(repairedValid.lastCompletedDay).toBe('2026-05-14');
 
       const storage = createMemoryStorage();
       storage.setItem(STATS_KEY, 'not-json');
       expect(loadPlayerStats(storage).gamesPlayed).toBe(0);
+    });
+
+    it('activates daily streak only on completed games, extends across days/years, and expires cleanly', () => {
+      const storage = createMemoryStorage();
+      const day1 = new Date(2026, 11, 30, 14, 0, 0); // Dec 30, 2026
+      const day1Later = new Date(2026, 11, 30, 22, 30, 0);
+      const day2 = new Date(2026, 11, 31, 9, 15, 0); // Dec 31, 2026
+      const day3 = new Date(2027, 0, 1, 8, 0, 0); // Jan 1, 2027 (year rollover)
+      const day5 = new Date(2027, 0, 3, 10, 0, 0); // Missed Jan 2
+
+      let stats = loadPlayerStats(storage);
+
+      // Resigning early does NOT activate the daily streak
+      stats = applyMatchResultToStats(
+        stats,
+        {
+          outcome: 'loss',
+          botId: 'club-1200',
+          isChaos: false,
+          playedToCompletion: false,
+          now: day1,
+        },
+        storage
+      );
+      expect(stats.dailyStreak).toBe(0);
+      expect(stats.lastCompletedDay).toBeNull();
+      expect(getDailyStreakStatus(stats, day1).activeStreak).toBe(0);
+
+      // Completing a game activates the daily streak at 1
+      stats = applyMatchResultToStats(
+        stats,
+        {
+          outcome: 'loss', // even a full-game loss counts when played to completion
+          botId: 'club-1200',
+          isChaos: true,
+          playedToCompletion: true,
+          now: day1,
+        },
+        storage
+      );
+      expect(stats.dailyStreak).toBe(1);
+      expect(stats.bestDailyStreak).toBe(1);
+      expect(stats.lastCompletedDay).toBe('2026-12-30');
+      expect(getDailyStreakStatus(stats, day1)).toMatchObject({
+        activeStreak: 1,
+        completedToday: true,
+        atRisk: false,
+      });
+
+      // Completing a second game the same day maintains streak without double-counting
+      stats = recordDailyStreakCompletion(stats, day1Later, storage);
+      expect(stats.dailyStreak).toBe(1);
+      expect(stats.bestDailyStreak).toBe(1);
+
+      // Next morning before playing: streak is still 1 and marked atRisk
+      expect(getDailyStreakStatus(stats, day2)).toMatchObject({
+        activeStreak: 1,
+        completedToday: false,
+        atRisk: true,
+      });
+
+      // Completing a game on Dec 31 extends to 2, and Jan 1 extends to 3 across year boundary
+      stats = recordDailyStreakCompletion(stats, day2, storage);
+      expect(stats.dailyStreak).toBe(2);
+      stats = recordDailyStreakCompletion(stats, day3, storage);
+      expect(stats.dailyStreak).toBe(3);
+      expect(stats.bestDailyStreak).toBe(3);
+      expect(stats.lastCompletedDay).toBe('2027-01-01');
+
+      // Backward clock skew preserves existing streak safely
+      stats = recordDailyStreakCompletion(stats, day2, storage);
+      expect(stats.dailyStreak).toBe(3);
+      expect(stats.lastCompletedDay).toBe('2027-01-01');
+
+      // Missing Jan 2 expires activeStreak to 0 on Jan 3 while preserving bestStreak
+      expect(getDailyStreakStatus(stats, day5)).toMatchObject({
+        activeStreak: 0,
+        bestStreak: 3,
+        completedToday: false,
+        atRisk: false,
+      });
+
+      // Completing a new game on Jan 3 restarts streak at 1 while retaining bestDailyStreak = 3
+      stats = recordDailyStreakCompletion(stats, day5, storage);
+      expect(stats.dailyStreak).toBe(1);
+      expect(stats.bestDailyStreak).toBe(3);
+      expect(stats.lastCompletedDay).toBe('2027-01-03');
     });
   });
 

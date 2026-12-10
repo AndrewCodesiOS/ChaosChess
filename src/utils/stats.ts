@@ -12,6 +12,9 @@ export interface PlayerStats {
   draws: number;
   currentStreak: number;
   bestStreak: number;
+  dailyStreak: number;
+  bestDailyStreak: number;
+  lastCompletedDay: string | null;
   tilesTriggered: number;
   classicWins: number;
   chaosWins: number;
@@ -20,12 +23,30 @@ export interface PlayerStats {
   defeatedBots: Record<string, BotWinRecord>;
 }
 
+export type DailyStreakTransition = 'started' | 'extended' | 'maintained';
+
+export interface DailyStreakStatus {
+  activeStreak: number;
+  bestStreak: number;
+  completedToday: boolean;
+  atRisk: boolean;
+  lastCompletedDay: string | null;
+}
+
+export interface DailyStreakAdvance {
+  dailyStreak: number;
+  bestDailyStreak: number;
+  lastCompletedDay: string;
+  transition: DailyStreakTransition;
+  isNewBest: boolean;
+}
+
 export interface StoredPlayerStats extends PlayerStats {
   v: number;
 }
 
 export const STATS_KEY = 'chaos_chess_stats_v1';
-export const STATS_SCHEMA_VERSION = 2;
+export const STATS_SCHEMA_VERSION = 3;
 
 const EMPTY_STATS: PlayerStats = {
   gamesPlayed: 0,
@@ -34,6 +55,9 @@ const EMPTY_STATS: PlayerStats = {
   draws: 0,
   currentStreak: 0,
   bestStreak: 0,
+  dailyStreak: 0,
+  bestDailyStreak: 0,
+  lastCompletedDay: null,
   tilesTriggered: 0,
   classicWins: 0,
   chaosWins: 0,
@@ -41,6 +65,160 @@ const EMPTY_STATS: PlayerStats = {
   piecesCaptured: 0,
   defeatedBots: {},
 };
+
+const DAY_KEY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const MS_PER_DAY = 86_400_000;
+
+export function toLocalDayKey(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function sanitizeDayKey(val: unknown): string | null {
+  if (typeof val !== 'string') return null;
+  const match = DAY_KEY_RE.exec(val.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+export function calendarDayDiff(fromDayKey: string, toDayKey: string): number {
+  const fromMatch = DAY_KEY_RE.exec(fromDayKey);
+  const toMatch = DAY_KEY_RE.exec(toDayKey);
+  if (!fromMatch || !toMatch) return 0;
+  const fromUtc = Date.UTC(Number(fromMatch[1]), Number(fromMatch[2]) - 1, Number(fromMatch[3]));
+  const toUtc = Date.UTC(Number(toMatch[1]), Number(toMatch[2]) - 1, Number(toMatch[3]));
+  return Math.round((toUtc - fromUtc) / MS_PER_DAY);
+}
+
+export function getDailyStreakStatus(
+  stats: PlayerStats,
+  now: Date = new Date()
+): DailyStreakStatus {
+  const today = toLocalDayKey(now);
+  if (!stats.lastCompletedDay || stats.dailyStreak <= 0) {
+    return {
+      activeStreak: 0,
+      bestStreak: stats.bestDailyStreak,
+      completedToday: false,
+      atRisk: false,
+      lastCompletedDay: stats.lastCompletedDay,
+    };
+  }
+
+  const diff = calendarDayDiff(stats.lastCompletedDay, today);
+  const bestStreak = Math.max(stats.bestDailyStreak, stats.dailyStreak);
+
+  if (diff <= 0) {
+    return {
+      activeStreak: stats.dailyStreak,
+      bestStreak,
+      completedToday: true,
+      atRisk: false,
+      lastCompletedDay: stats.lastCompletedDay,
+    };
+  }
+
+  if (diff === 1) {
+    return {
+      activeStreak: stats.dailyStreak,
+      bestStreak,
+      completedToday: false,
+      atRisk: true,
+      lastCompletedDay: stats.lastCompletedDay,
+    };
+  }
+
+  return {
+    activeStreak: 0,
+    bestStreak,
+    completedToday: false,
+    atRisk: false,
+    lastCompletedDay: stats.lastCompletedDay,
+  };
+}
+
+export function computeNextDailyStreak(
+  prev: PlayerStats,
+  now: Date = new Date()
+): DailyStreakAdvance {
+  const today = toLocalDayKey(now);
+
+  if (!prev.lastCompletedDay || prev.dailyStreak <= 0) {
+    const next = 1;
+    const best = Math.max(prev.bestDailyStreak, next);
+    return {
+      dailyStreak: next,
+      bestDailyStreak: best,
+      lastCompletedDay: today,
+      transition: 'started',
+      isNewBest: best > prev.bestDailyStreak,
+    };
+  }
+
+  const diff = calendarDayDiff(prev.lastCompletedDay, today);
+
+  if (diff === 0) {
+    const next = Math.max(1, prev.dailyStreak);
+    const best = Math.max(prev.bestDailyStreak, next);
+    return {
+      dailyStreak: next,
+      bestDailyStreak: best,
+      lastCompletedDay: today,
+      transition: 'maintained',
+      isNewBest: false,
+    };
+  }
+
+  if (diff === 1) {
+    const next = prev.dailyStreak + 1;
+    const best = Math.max(prev.bestDailyStreak, next);
+    return {
+      dailyStreak: next,
+      bestDailyStreak: best,
+      lastCompletedDay: today,
+      transition: 'extended',
+      isNewBest: best > prev.bestDailyStreak,
+    };
+  }
+
+  if (diff < 0) {
+    // Device clock moved backward: preserve existing streak safely
+    const next = Math.max(1, prev.dailyStreak);
+    const best = Math.max(prev.bestDailyStreak, next);
+    return {
+      dailyStreak: next,
+      bestDailyStreak: best,
+      lastCompletedDay: prev.lastCompletedDay,
+      transition: 'maintained',
+      isNewBest: false,
+    };
+  }
+
+  // Missed one or more calendar days: restart daily streak at 1
+  const next = 1;
+  const best = Math.max(prev.bestDailyStreak, next);
+  return {
+    dailyStreak: next,
+    bestDailyStreak: best,
+    lastCompletedDay: today,
+    transition: 'started',
+    isNewBest: best > prev.bestDailyStreak,
+  };
+}
 
 function sanitizeNonNegInt(val: unknown): number {
   const num = Number(val);
@@ -70,9 +248,10 @@ function sanitizeDefeatedBots(raw: unknown): Record<string, BotWinRecord> {
 
 /**
  * Explicit data-version migration for player statistics:
- * - v1 / unversioned payloads (missing v, missing newer counters, or boolean defeatedBots) -> v2
+ * - v1 / unversioned payloads (missing v, missing newer counters, or boolean defeatedBots) -> v3
+ * - v2 payloads (missing dailyStreak / bestDailyStreak / lastCompletedDay) -> v3
  * - Clamps negative/NaN/Infinity numbers to 0
- * - Enforces streak and total-games invariants
+ * - Enforces streak, daily streak, and total-games invariants
  */
 export function migratePlayerStats(raw: unknown): { stats: PlayerStats; migrated: boolean } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -87,6 +266,11 @@ export function migratePlayerStats(raw: unknown): { stats: PlayerStats; migrated
   const currentStreak = sanitizeNonNegInt(parsed.currentStreak);
   const bestStreak = Math.max(sanitizeNonNegInt(parsed.bestStreak), currentStreak);
 
+  const rawLastCompletedDay = sanitizeDayKey(parsed.lastCompletedDay);
+  const dailyStreak = rawLastCompletedDay ? sanitizeNonNegInt(parsed.dailyStreak) : 0;
+  const lastCompletedDay = dailyStreak > 0 ? rawLastCompletedDay : null;
+  const bestDailyStreak = Math.max(sanitizeNonNegInt(parsed.bestDailyStreak), dailyStreak);
+
   const stats: PlayerStats = {
     gamesPlayed,
     wins,
@@ -94,6 +278,9 @@ export function migratePlayerStats(raw: unknown): { stats: PlayerStats; migrated
     draws,
     currentStreak,
     bestStreak,
+    dailyStreak,
+    bestDailyStreak,
+    lastCompletedDay,
     tilesTriggered: sanitizeNonNegInt(parsed.tilesTriggered),
     classicWins: sanitizeNonNegInt(parsed.classicWins),
     chaosWins: sanitizeNonNegInt(parsed.chaosWins),
@@ -154,6 +341,8 @@ export function applyMatchResultToStats(
     isChaos: boolean;
     playerMoves?: number;
     playerCaptures?: number;
+    playedToCompletion?: boolean;
+    now?: Date;
   },
   storage: StorageLike | null = getDefaultStorage()
 ): PlayerStats {
@@ -169,6 +358,10 @@ export function applyMatchResultToStats(
     };
   }
 
+  const dailyUpdate = params.playedToCompletion
+    ? computeNextDailyStreak(prev, params.now)
+    : null;
+
   const updated: PlayerStats = {
     ...prev,
     gamesPlayed: prev.gamesPlayed + 1,
@@ -177,11 +370,30 @@ export function applyMatchResultToStats(
     draws: prev.draws + (params.outcome === 'draw' ? 1 : 0),
     currentStreak: nextStreak,
     bestStreak: nextBest,
+    dailyStreak: dailyUpdate ? dailyUpdate.dailyStreak : prev.dailyStreak,
+    bestDailyStreak: dailyUpdate ? dailyUpdate.bestDailyStreak : prev.bestDailyStreak,
+    lastCompletedDay: dailyUpdate ? dailyUpdate.lastCompletedDay : prev.lastCompletedDay,
     classicWins: prev.classicWins + (params.outcome === 'win' && !params.isChaos ? 1 : 0),
     chaosWins: prev.chaosWins + (params.outcome === 'win' && params.isChaos ? 1 : 0),
     totalMovesPlayed: prev.totalMovesPlayed + Math.max(0, params.playerMoves ?? 0),
     piecesCaptured: prev.piecesCaptured + Math.max(0, params.playerCaptures ?? 0),
     defeatedBots: nextDefeated,
+  };
+  savePlayerStats(updated, storage);
+  return updated;
+}
+
+export function recordDailyStreakCompletion(
+  prev: PlayerStats,
+  now: Date = new Date(),
+  storage: StorageLike | null = getDefaultStorage()
+): PlayerStats {
+  const nextDaily = computeNextDailyStreak(prev, now);
+  const updated: PlayerStats = {
+    ...prev,
+    dailyStreak: nextDaily.dailyStreak,
+    bestDailyStreak: nextDaily.bestDailyStreak,
+    lastCompletedDay: nextDaily.lastCompletedDay,
   };
   savePlayerStats(updated, storage);
   return updated;

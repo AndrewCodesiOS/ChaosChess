@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Copy, Play, Trash2, Users } from 'lucide-react';
+import { Check, Copy, Flame, Play, Trash2, Users } from 'lucide-react';
 import { BOT_PROFILES } from '../engine/chessEngine';
 import type { PieceStyleId, SavedGameRecord } from '../types/chess';
-import type { PlayerStats } from '../utils/stats';
+import { getDailyStreakStatus, type PlayerStats } from '../utils/stats';
 import { BotEmblem } from './BotEmblem';
 import { ChessPiece } from './ChessPiece';
 
@@ -72,6 +72,10 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const winRate =
     stats.gamesPlayed > 0 ? Math.round((stats.wins / stats.gamesPlayed) * 100) : null;
 
+  const dailyStreak = useMemo(() => getDailyStreakStatus(stats), [stats]);
+  const hasAnyStats =
+    stats.gamesPlayed > 0 || stats.dailyStreak > 0 || stats.bestDailyStreak > 0;
+
   const filteredHistory = useMemo(() => {
     return history.filter((item) => {
       if (filter === 'all') return true;
@@ -106,7 +110,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           </p>
         </div>
 
-        {stats.gamesPlayed > 0 && (
+        {hasAnyStats && (
           <div className="flex items-center gap-2 shrink-0">
             {confirmResetStats ? (
               <div className="flex items-center gap-2 text-xs">
@@ -142,8 +146,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         )}
       </div>
 
-      {/* 4-Column Tabular Player Stats Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      {/* 5-Column Tabular Player Stats Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151921] p-4">
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Bot Record</p>
           <p className="mt-1.5 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-50">
@@ -153,6 +157,39 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             {winRate !== null
               ? `${winRate}% win rate · ${stats.gamesPlayed} ${stats.gamesPlayed === 1 ? 'game' : 'games'}`
               : 'No bot games finished yet'}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151921] p-4">
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Daily Streak</p>
+            <Flame
+              className={`w-3.5 h-3.5 shrink-0 ${
+                dailyStreak.completedToday
+                  ? 'text-amber-500 dark:text-amber-400'
+                  : dailyStreak.atRisk
+                    ? 'text-amber-500/70 dark:text-amber-400/70'
+                    : 'text-slate-300 dark:text-slate-600'
+              }`}
+            />
+          </div>
+          <p
+            className={`mt-1.5 font-mono text-xl sm:text-2xl font-semibold tabular-nums ${
+              dailyStreak.activeStreak > 0
+                ? 'text-amber-600 dark:text-amber-400'
+                : 'text-slate-900 dark:text-slate-50'
+            }`}
+          >
+            {dailyStreak.activeStreak} {dailyStreak.activeStreak === 1 ? 'day' : 'days'}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            {dailyStreak.completedToday
+              ? `Active today · Best ${dailyStreak.bestStreak}d`
+              : dailyStreak.atRisk
+                ? `Finish a game today · Best ${dailyStreak.bestStreak}d`
+                : dailyStreak.bestStreak > 0
+                  ? `Finish a full game · Best ${dailyStreak.bestStreak}d`
+                  : 'Complete a full game to start'}
           </p>
         </div>
 

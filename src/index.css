@@ -280,185 +280,372 @@
 }
 
 /* =========================================================
-   Piece Kill Animations (~1.55s, GPU-composited, RNG pool)
+   Piece Kill Animations (~1.52s, GPU-composited, RNG pool)
    ========================================================= */
 
-/* 1. Fall down then fade away */
-@keyframes killToppleFade {
-  0% { opacity: 1; transform: translate(0%, 0%) rotate(0deg) scale(1); }
-  14% { opacity: 1; transform: translate(-4%, -4%) rotate(-9deg) scale(1.03); }
-  48% { opacity: 1; transform: translate(12%, 22%) rotate(88deg) scale(0.98); }
-  58% { opacity: 1; transform: translate(13%, 17%) rotate(80deg) scale(0.98); }
-  70% { opacity: 0.94; transform: translate(14%, 22%) rotate(88deg) scale(0.97); }
-  100% { opacity: 0; transform: translate(15%, 24%) rotate(91deg) scale(0.95); }
-}
-
-@keyframes killDustPuff {
-  0%, 42% { opacity: 0; transform: scale(0.35); }
-  56% { opacity: 0.72; transform: scale(1.08); }
-  100% { opacity: 0; transform: scale(1.55); }
-}
-
-.animate-kill-topple {
-  transform-origin: 54% 85%;
-  animation: killToppleFade 1520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-.animate-kill-dust {
-  animation: killDustPuff 1520ms ease-out forwards;
-}
-
-/* 2. Horizontal slice + halves falling to the ground */
-@keyframes killSlashH {
-  0% { opacity: 0; transform: scaleX(0); }
-  14% { opacity: 1; transform: scaleX(1.18); }
-  30% { opacity: 0.85; transform: scaleX(1.22); }
-  44%, 100% { opacity: 0; transform: scaleX(1.25); }
-}
-
-@keyframes killSliceHTop {
-  0%, 16% { opacity: 1; transform: translate(0%, 0%) rotate(0deg); }
-  34% { opacity: 1; transform: translate(18%, -4%) rotate(9deg); }
-  68% { opacity: 0.95; transform: translate(28%, 36%) rotate(38deg); }
-  100% { opacity: 0; transform: translate(32%, 41%) rotate(44deg); }
-}
-
-@keyframes killSliceHBottom {
-  0%, 18% { opacity: 1; transform: translate(0%, 0%) rotate(0deg); }
-  52% { opacity: 0.96; transform: translate(-12%, 14%) rotate(-22deg); }
-  72% { opacity: 0.88; transform: translate(-15%, 18%) rotate(-27deg); }
-  100% { opacity: 0; transform: translate(-18%, 21%) rotate(-31deg); }
-}
-
-.animate-kill-slash-h {
-  transform-origin: center;
-  animation: killSlashH 1550ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-.animate-kill-slice-h-top {
-  transform-origin: 50% 45%;
-  animation: killSliceHTop 1550ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-.animate-kill-slice-h-bottom {
-  transform-origin: 50% 84%;
-  animation: killSliceHBottom 1550ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-/* 3. Vertical slice + left/right halves splitting apart and falling */
-@keyframes killSlashV {
-  0% { opacity: 0; transform: scaleY(0); }
-  14% { opacity: 1; transform: scaleY(1.18); }
-  30% { opacity: 0.85; transform: scaleY(1.22); }
-  44%, 100% { opacity: 0; transform: scaleY(1.25); }
-}
-
-@keyframes killSliceVLeft {
-  0%, 16% { opacity: 1; transform: translate(0%, 0%) rotate(0deg); }
-  34% { opacity: 1; transform: translate(-14%, -3%) rotate(-12deg); }
-  68% { opacity: 0.95; transform: translate(-32%, 24%) rotate(-56deg); }
-  100% { opacity: 0; transform: translate(-36%, 29%) rotate(-64deg); }
-}
-
-@keyframes killSliceVRight {
-  0%, 16% { opacity: 1; transform: translate(0%, 0%) rotate(0deg); }
-  34% { opacity: 1; transform: translate(14%, -3%) rotate(12deg); }
-  68% { opacity: 0.95; transform: translate(32%, 24%) rotate(56deg); }
-  100% { opacity: 0; transform: translate(36%, 29%) rotate(64deg); }
-}
-
-.animate-kill-slash-v {
-  transform-origin: center;
-  animation: killSlashV 1550ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-.animate-kill-slice-v-left {
-  transform-origin: 36% 80%;
-  animation: killSliceVLeft 1550ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-.animate-kill-slice-v-right {
-  transform-origin: 64% 80%;
-  animation: killSliceVRight 1550ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-/* 4. Explode: pressure swell + shockwave blast + flying debris */
-@keyframes killExplodePiece {
-  0% { opacity: 1; transform: scale(1); filter: brightness(1); }
-  20% { opacity: 1; transform: scale(1.18); filter: brightness(1.85); }
-  38% { opacity: 0; transform: scale(1.48); filter: brightness(2.4); }
-  100% { opacity: 0; transform: scale(1.5); }
-}
-
-@keyframes killExplodeCore {
-  0%, 12% { opacity: 0; transform: scale(0.2); }
-  26% { opacity: 0.95; transform: scale(1.05); }
-  58% { opacity: 0.5; transform: scale(1.32); }
-  100% { opacity: 0; transform: scale(1.55); }
-}
-
-@keyframes killExplodeRing {
-  0%, 16% { opacity: 0; transform: scale(0.25); }
-  32% { opacity: 0.9; transform: scale(0.95); }
+/* 1. Topple & Fade: impact recoil + gravity slam + double bounce + directional dust */
+@keyframes killToppleImpact {
+  0% { opacity: 0; transform: scale(0.25); }
+  25% { opacity: 0.95; transform: scale(1.05); }
   100% { opacity: 0; transform: scale(1.75); }
 }
 
+@keyframes killToppleFade {
+  0% { opacity: 1; transform: translate(0%, 0%) rotate(0deg) scale(1); }
+  11% { opacity: 1; transform: translate(-6%, -5%) rotate(-12deg) scale(1.04); }
+  45% { opacity: 1; transform: translate(14%, 22%) rotate(90deg) scale(0.98); }
+  55% { opacity: 1; transform: translate(15%, 16%) rotate(77deg) scale(0.98); }
+  65% { opacity: 0.96; transform: translate(16%, 22%) rotate(90deg) scale(0.97); }
+  72% { opacity: 0.9; transform: translate(16.5%, 20.5%) rotate(86deg) scale(0.97); }
+  78% { opacity: 0.84; transform: translate(17%, 22%) rotate(90deg) scale(0.96); }
+  100% { opacity: 0; transform: translate(18%, 23%) rotate(91deg) scale(0.94); }
+}
+
+@keyframes killToppleShadow {
+  0%, 16% { opacity: 0; transform: scaleX(0.25); }
+  46% { opacity: 0.82; transform: scaleX(1.05); }
+  76% { opacity: 0.65; transform: scaleX(1.1); }
+  100% { opacity: 0; transform: scaleX(1.15); }
+}
+
+@keyframes killDustPuff {
+  0%, 42% { opacity: 0; transform: translate(0%, 0%) scale(0.35); }
+  54% { opacity: 0.78; transform: translate(14%, -10%) scale(1.12); }
+  100% { opacity: 0; transform: translate(38%, -22%) scale(1.65); }
+}
+
+@keyframes killDustPuffFar {
+  0%, 45% { opacity: 0; transform: translate(0%, 0%) scale(0.3); }
+  58% { opacity: 0.62; transform: translate(24%, -18%) scale(1.05); }
+  100% { opacity: 0; transform: translate(56%, -32%) scale(1.55); }
+}
+
+@keyframes killDustPuffNear {
+  0%, 43% { opacity: 0; transform: translate(0%, 0%) scale(0.4); }
+  56% { opacity: 0.58; transform: translate(-12%, -8%) scale(1.02); }
+  100% { opacity: 0; transform: translate(-28%, -18%) scale(1.4); }
+}
+
+.animate-kill-topple-impact {
+  animation: killToppleImpact 340ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.animate-kill-topple {
+  transform-origin: 55% 86%;
+  animation: killToppleFade 1500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.animate-kill-topple-shadow {
+  transform-origin: left center;
+  animation: killToppleShadow 1500ms ease-out forwards;
+}
+.animate-kill-dust {
+  animation: killDustPuff 1480ms ease-out forwards;
+}
+.animate-kill-dust-far {
+  animation: killDustPuffFar 1480ms ease-out forwards;
+}
+.animate-kill-dust-near {
+  animation: killDustPuffNear 1480ms ease-out forwards;
+}
+
+/* 2. Horizontal Slice: 7° katana flash + sparks + dramatic beat + gravity slide & tumble */
+@keyframes killSlashH {
+  0% { opacity: 0; transform: scaleX(0.05) scaleY(1.6); }
+  10% { opacity: 1; transform: scaleX(1.18) scaleY(1.15); }
+  22% { opacity: 0.92; transform: scaleX(1.3) scaleY(0.7); }
+  36%, 100% { opacity: 0; transform: scaleX(1.38) scaleY(0.15); }
+}
+
+@keyframes killSliceHTop {
+  0%, 10% { opacity: 1; transform: translate(0%, 0%) rotate(0deg); }
+  22% { opacity: 1; transform: translate(6%, -1%) rotate(2deg); }
+  38% { opacity: 1; transform: translate(24%, 4%) rotate(16deg); }
+  66% { opacity: 0.96; transform: translate(36%, 40%) rotate(52deg); }
+  75% { opacity: 0.9; transform: translate(38%, 35%) rotate(46deg); }
+  100% { opacity: 0; transform: translate(42%, 44%) rotate(58deg); }
+}
+
+@keyframes killSliceHBottom {
+  0%, 12% { opacity: 1; transform: translate(0%, 0%) rotate(0deg); }
+  26% { opacity: 1; transform: translate(-4%, 2%) rotate(-6deg); }
+  58% { opacity: 0.95; transform: translate(-14%, 15%) rotate(-24deg); }
+  76% { opacity: 0.86; transform: translate(-17%, 18%) rotate(-28deg); }
+  100% { opacity: 0; transform: translate(-20%, 21%) rotate(-32deg); }
+}
+
+@keyframes killSliceSpark {
+  0%, 8% { opacity: 0; transform: translate(0%, 0%) scale(0.4); }
+  18% { opacity: 1; transform: translate(calc(var(--dx) * 0.55), calc(var(--dy) * 0.55)) scale(1.15); }
+  54% { opacity: 0.7; transform: translate(var(--dx), calc(var(--dy) + 14%)) scale(0.75); }
+  100% { opacity: 0; transform: translate(calc(var(--dx) * 1.15), calc(var(--dy) + 28%)) scale(0.2); }
+}
+
+@keyframes killSliceDust {
+  0%, 58% { opacity: 0; transform: scale(0.3); }
+  72% { opacity: 0.65; transform: scale(1.1); }
+  100% { opacity: 0; transform: scale(1.55); }
+}
+
+.animate-kill-slash-h {
+  transform-origin: left center;
+  animation: killSlashH 1500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.animate-kill-slice-h-top {
+  transform-origin: 50% 44%;
+  animation: killSliceHTop 1520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.animate-kill-slice-h-bottom {
+  transform-origin: 48% 85%;
+  animation: killSliceHBottom 1520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.animate-kill-slice-spark {
+  animation: killSliceSpark 760ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.animate-kill-slice-dust {
+  animation: killSliceDust 1520ms ease-out forwards;
+}
+
+/* 3. Vertical Slice: overhead cleave beam + sparks + symmetrical split & bounce */
+@keyframes killSlashV {
+  0% { opacity: 0; transform: scaleY(0.05) scaleX(1.6); }
+  10% { opacity: 1; transform: scaleY(1.18) scaleX(1.15); }
+  22% { opacity: 0.92; transform: scaleY(1.3) scaleX(0.7); }
+  36%, 100% { opacity: 0; transform: scaleY(1.38) scaleX(0.15); }
+}
+
+@keyframes killSliceVLeft {
+  0%, 12% { opacity: 1; transform: translate(0%, 0%) rotate(0deg); }
+  24% { opacity: 1; transform: translate(-7%, -1%) rotate(-6deg); }
+  62% { opacity: 0.96; transform: translate(-36%, 24%) rotate(-82deg); }
+  72% { opacity: 0.9; transform: translate(-38%, 20%) rotate(-74deg); }
+  82% { opacity: 0.82; transform: translate(-40%, 24%) rotate(-84deg); }
+  100% { opacity: 0; transform: translate(-42%, 26%) rotate(-86deg); }
+}
+
+@keyframes killSliceVRight {
+  0%, 12% { opacity: 1; transform: translate(0%, 0%) rotate(0deg); }
+  24% { opacity: 1; transform: translate(7%, -1%) rotate(6deg); }
+  62% { opacity: 0.96; transform: translate(36%, 24%) rotate(82deg); }
+  72% { opacity: 0.9; transform: translate(38%, 20%) rotate(74deg); }
+  82% { opacity: 0.82; transform: translate(40%, 24%) rotate(84deg); }
+  100% { opacity: 0; transform: translate(42%, 26%) rotate(86deg); }
+}
+
+.animate-kill-slash-v {
+  transform-origin: top center;
+  animation: killSlashV 1500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.animate-kill-slice-v-left {
+  transform-origin: 34% 84%;
+  animation: killSliceVLeft 1520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.animate-kill-slice-v-right {
+  transform-origin: 66% 84%;
+  animation: killSliceVRight 1520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* 4. Explode: overcharge shake + scorch + starburst + fireball + dual shockwaves + piece chunks + sparks + smoke */
+@keyframes killExplodePiece {
+  0% { opacity: 1; transform: translate(0%, 0%) scale(1); filter: brightness(1); }
+  4% { opacity: 1; transform: translate(-4%, 2%) scale(0.95); filter: brightness(1.35); }
+  8% { opacity: 1; transform: translate(5%, -2%) scale(1.06); filter: brightness(1.9); }
+  12% { opacity: 1; transform: translate(-4%, -3%) scale(1.14); filter: brightness(2.6) saturate(0.6); }
+  16% { opacity: 1; transform: translate(2%, 0%) scale(1.22); filter: brightness(3.4) saturate(0.25); }
+  19%, 100% { opacity: 0; transform: scale(1.3); filter: brightness(3.6); }
+}
+
+@keyframes killExplodeScorch {
+  0%, 15% { opacity: 0; transform: scale(0.35); }
+  26% { opacity: 0.95; transform: scale(1.08); }
+  76% { opacity: 0.72; transform: scale(1.12); }
+  100% { opacity: 0; transform: scale(1.16); }
+}
+
+@keyframes killExplodeFlash {
+  0%, 14% { opacity: 0; transform: scale(0.15) rotate(-18deg); }
+  20% { opacity: 1; transform: scale(1.22) rotate(0deg); }
+  30% { opacity: 0.75; transform: scale(1.42) rotate(12deg); }
+  42%, 100% { opacity: 0; transform: scale(1.55) rotate(22deg); }
+}
+
+@keyframes killExplodeFireball {
+  0%, 14% { opacity: 0; transform: scale(0.2); }
+  24% { opacity: 1; transform: scale(1.18); }
+  44% { opacity: 0.85; transform: scale(1.36); }
+  68% { opacity: 0.25; transform: scale(1.52); }
+  100% { opacity: 0; transform: scale(1.65); }
+}
+
+@keyframes killExplodeRing {
+  0%, 15% { opacity: 0; transform: scale(0.2); }
+  24% { opacity: 0.95; transform: scale(0.82); }
+  62% { opacity: 0.22; transform: scale(1.95); }
+  100% { opacity: 0; transform: scale(2.2); }
+}
+
+@keyframes killExplodeRing2 {
+  0%, 20% { opacity: 0; transform: scale(0.22); }
+  32% { opacity: 0.85; transform: scale(0.75); }
+  74% { opacity: 0.18; transform: scale(1.62); }
+  100% { opacity: 0; transform: scale(1.85); }
+}
+
+@keyframes killExplodeChunk {
+  0%, 16% { opacity: 0; transform: translate(0%, 0%) rotate(0deg) scale(1); filter: brightness(2.4); }
+  18% { opacity: 1; transform: translate(0%, 0%) rotate(0deg) scale(1); filter: brightness(2.2); }
+  34% {
+    opacity: 1;
+    transform: translate(calc(var(--dx) * 0.62), calc(var(--dy) * 0.62)) rotate(calc(var(--rot) * 0.45)) scale(0.92);
+    filter: brightness(0.95) contrast(1.15);
+  }
+  72% {
+    opacity: 0.88;
+    transform: translate(var(--dx), calc(var(--dy) + 34%)) rotate(var(--rot)) scale(0.72);
+    filter: brightness(0.45) contrast(1.2);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(var(--dx) * 1.15), calc(var(--dy) + 56%)) rotate(calc(var(--rot) * 1.25)) scale(0.42);
+    filter: brightness(0.3);
+  }
+}
+
 @keyframes killExplodeDebris {
-  0%, 16% { opacity: 0; transform: translate(0, 0) scale(0.5) rotate(0deg); }
-  28% { opacity: 1; transform: translate(calc(var(--dx) * 0.45), calc(var(--dy) * 0.45)) scale(1.05) rotate(calc(var(--rot) * 0.4)); }
-  72% { opacity: 0.85; transform: translate(var(--dx), calc(var(--dy) + 12%)) scale(0.8) rotate(var(--rot)); }
-  100% { opacity: 0; transform: translate(calc(var(--dx) * 1.15), calc(var(--dy) + 26%)) scale(0.35) rotate(calc(var(--rot) * 1.3)); }
+  0%, 16% { opacity: 0; transform: translate(0%, 0%) scale(0.4); }
+  22% { opacity: 1; transform: translate(calc(var(--dx) * 0.35), calc(var(--dy) * 0.35)) scale(1.15); }
+  58% { opacity: 0.9; transform: translate(calc(var(--dx) * 0.92), calc(var(--dy) * 0.92 + 12%)) scale(0.85); }
+  100% { opacity: 0; transform: translate(var(--dx), calc(var(--dy) + 34%)) scale(0.25); }
+}
+
+@keyframes killExplodeSmoke {
+  0%, 24% { opacity: 0; transform: translate(0%, 0%) scale(0.35); }
+  44% { opacity: 0.72; transform: translate(calc(var(--sx) * 0.65), calc(var(--sy) * 0.65)) scale(1.15); }
+  76% { opacity: 0.38; transform: translate(var(--sx), calc(var(--sy) - 18%)) scale(1.52); }
+  100% { opacity: 0; transform: translate(calc(var(--sx) * 1.15), calc(var(--sy) - 36%)) scale(1.85); }
 }
 
 .animate-kill-explode-piece {
-  animation: killExplodePiece 1500ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: killExplodePiece 1500ms linear forwards;
 }
-.animate-kill-explode-core {
-  animation: killExplodeCore 1500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+.animate-kill-explode-scorch {
+  animation: killExplodeScorch 1500ms ease-out forwards;
+}
+.animate-kill-explode-flash {
+  animation: killExplodeFlash 1500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.animate-kill-explode-fireball {
+  animation: killExplodeFireball 1500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 .animate-kill-explode-ring {
-  animation: killExplodeRing 1500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: killExplodeRing 1420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.animate-kill-explode-ring-2 {
+  animation: killExplodeRing2 1480ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.animate-kill-explode-chunk {
+  transform-origin: center;
+  animation: killExplodeChunk 1500ms cubic-bezier(0.2, 0.8, 0.32, 1) forwards;
 }
 .animate-kill-debris {
-  animation: killExplodeDebris 1500ms cubic-bezier(0.2, 0.85, 0.3, 1) forwards;
+  animation: killExplodeDebris 1380ms cubic-bezier(0.18, 0.85, 0.32, 1) both;
+}
+.animate-kill-explode-smoke {
+  animation: killExplodeSmoke 1520ms ease-out both;
 }
 
-/* 5. Shatter like glass: crack flash + 5 interlocking piece shards tumbling down */
+/* 5. Shatter Glass: crystal flash + Voronoi fracture web + 7 tumbling shards + glints */
+@keyframes killGlassFlash {
+  0% { opacity: 0; transform: scale(0.6); }
+  14% { opacity: 0.95; transform: scale(1.15); }
+  34%, 100% { opacity: 0; transform: scale(1.4); }
+}
+
 @keyframes killGlassCracks {
-  0% { opacity: 0; transform: scale(0.88); }
-  14% { opacity: 1; transform: scale(1.04); }
-  30% { opacity: 0.8; transform: scale(1.08); }
-  45%, 100% { opacity: 0; transform: scale(1.12); }
+  0% { opacity: 0; transform: scale(0.84); }
+  11% { opacity: 1; transform: scale(1.03); }
+  26% { opacity: 0.86; transform: scale(1.07); }
+  40%, 100% { opacity: 0; transform: scale(1.12); }
 }
 
 @keyframes killGlassShard {
-  0%, 15% { opacity: 1; transform: translate(0, 0) rotate(0deg) scale(1); }
-  32% { opacity: 1; transform: translate(var(--sx), var(--sy)) rotate(calc(var(--srot) * 0.45)) scale(0.98); }
-  74% { opacity: 0.9; transform: translate(calc(var(--sx) * 1.45), calc(var(--sy) + 42%)) rotate(var(--srot)) scale(0.9); }
-  100% { opacity: 0; transform: translate(calc(var(--sx) * 1.6), calc(var(--sy) + 58%)) rotate(calc(var(--srot) * 1.2)) scale(0.82); }
+  0% {
+    opacity: 1;
+    transform: translate(0%, 0%) rotate(0deg) scale(1);
+    filter: brightness(1);
+  }
+  12% {
+    opacity: 1;
+    transform: translate(0%, 0%) rotate(0deg) scale(1.03);
+    filter: brightness(1.55) contrast(1.25) saturate(0.35);
+  }
+  30% {
+    opacity: 1;
+    transform: translate(var(--sx), var(--sy)) rotate(calc(var(--srot) * 0.45)) scale(0.98);
+    filter: brightness(1.25) contrast(1.15) saturate(0.5);
+  }
+  74% {
+    opacity: 0.9;
+    transform: translate(calc(var(--sx) * 1.48), calc(var(--sy) + 52%)) rotate(var(--srot)) scale(0.88);
+    filter: brightness(1.08) saturate(0.65);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(var(--sx) * 1.65), calc(var(--sy) + 76%)) rotate(calc(var(--srot) * 1.25)) scale(0.76);
+    filter: brightness(1);
+  }
 }
 
+@keyframes killGlassSparkle {
+  0%, 10% { opacity: 0; transform: translate(0%, 0%) scale(0.2) rotate(0deg); }
+  28% { opacity: 1; transform: translate(calc(var(--dx) * 0.55), calc(var(--dy) * 0.55)) scale(1.15) rotate(60deg); }
+  66% { opacity: 0.85; transform: translate(var(--dx), calc(var(--dy) + 22%)) scale(0.85) rotate(130deg); }
+  100% { opacity: 0; transform: translate(calc(var(--dx) * 1.15), calc(var(--dy) + 42%)) scale(0.2) rotate(190deg); }
+}
+
+.animate-kill-glass-flash {
+  animation: killGlassFlash 700ms ease-out forwards;
+}
 .animate-kill-glass-cracks {
-  animation: killGlassCracks 1550ms ease-out forwards;
+  animation: killGlassCracks 1480ms ease-out forwards;
 }
 .animate-kill-glass-shard {
   transform-origin: center;
-  animation: killGlassShard 1550ms cubic-bezier(0.25, 0.85, 0.35, 1) forwards;
+  animation: killGlassShard 1520ms cubic-bezier(0.22, 0.82, 0.34, 1) both;
+}
+.animate-kill-glass-sparkle {
+  animation: killGlassSparkle 1280ms cubic-bezier(0.18, 0.82, 0.32, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-subtle-pop,
   .animate-splash-content,
   .animate-splash-bar,
+  .animate-kill-topple-impact,
   .animate-kill-topple,
+  .animate-kill-topple-shadow,
   .animate-kill-dust,
+  .animate-kill-dust-far,
+  .animate-kill-dust-near,
   .animate-kill-slash-h,
   .animate-kill-slice-h-top,
   .animate-kill-slice-h-bottom,
+  .animate-kill-slice-spark,
+  .animate-kill-slice-dust,
   .animate-kill-slash-v,
   .animate-kill-slice-v-left,
   .animate-kill-slice-v-right,
   .animate-kill-explode-piece,
-  .animate-kill-explode-core,
+  .animate-kill-explode-scorch,
+  .animate-kill-explode-flash,
+  .animate-kill-explode-fireball,
   .animate-kill-explode-ring,
+  .animate-kill-explode-ring-2,
+  .animate-kill-explode-chunk,
   .animate-kill-debris,
+  .animate-kill-explode-smoke,
+  .animate-kill-glass-flash,
   .animate-kill-glass-cracks,
   .animate-kill-glass-shard,
+  .animate-kill-glass-sparkle,
   .animate-trapdoor-pit,
   .animate-trapdoor-left,
   .animate-trapdoor-right,

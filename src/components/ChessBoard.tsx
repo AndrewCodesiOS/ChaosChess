@@ -67,7 +67,6 @@ interface ChessBoardProps {
     isStamping: boolean;
     isMidMatch: boolean;
   } | null;
-  recentDroppedSquares?: Square[];
   onAttemptMove: (from: Square, to: Square, promotion?: PieceSymbol) => boolean;
   onStatusHint?: (msg: string) => void;
 }
@@ -104,7 +103,6 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   activeAnimation = null,
   activeKills = [],
   dealingOverlay = null,
-  recentDroppedSquares = [],
   onAttemptMove,
   onStatusHint,
 }) => {
@@ -495,48 +493,60 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   />
                 )}
 
-                {/* Newly added mid-match tile highlight beacon so players can spot fresh drops */}
-                {trap && recentDroppedSquares.includes(sq) && (
-                  <span
-                    className="absolute inset-0.5 rounded-md pointer-events-none ring-2 ring-inset ring-teal-400/95 bg-teal-400/18 shadow-[inset_0_0_12px_rgba(45,212,191,0.42)] animate-subtle-pop"
-                    aria-hidden="true"
-                  />
-                )}
-
-                {/* Mystery / Revealed Tile Effect marker */}
+                {/* Mystery / Revealed Tile Effect marker (SVG so dashed square & diamond stay crisp at every viewport size) */}
                 {trap && (
                   <span
-                    className="absolute inset-1.5 rounded-md pointer-events-none flex items-center justify-center border border-dashed transition-opacity animate-tile-pop-in"
-                    style={{
-                      borderColor: recentDroppedSquares.includes(sq)
-                        ? '#2DD4BF'
-                        : cardVisibility === 'revealed'
-                          ? `${TILE_EFFECTS[trap.cardId].accentHex}AA`
-                          : isLight
-                            ? 'rgba(15, 23, 42, 0.28)'
-                            : 'rgba(248, 250, 252, 0.35)',
-                    }}
+                    className="absolute inset-0 pointer-events-none flex items-center justify-center transition-opacity animate-tile-pop-in"
                     title={
                       cardVisibility === 'revealed'
                         ? `${TILE_EFFECTS[trap.cardId].name}: ${TILE_EFFECTS[trap.cardId].summary}`
                         : 'Mystery Tile Effect (Non-King pieces)'
                     }
                   >
-                    {!piece &&
-                      (cardVisibility === 'revealed' ? (
-                        <TileArtwork id={trap.cardId} className="w-[70%] h-[70%] opacity-85" />
-                      ) : (
-                        <span
-                          className="w-2.5 h-2.5 rotate-45 border opacity-55"
-                          style={{
-                            borderColor: recentDroppedSquares.includes(sq)
-                              ? '#14B8A6'
-                              : isLight
-                                ? '#1E293B'
-                                : '#F8FAFC',
-                          }}
+                    <svg
+                      viewBox="0 0 64 64"
+                      className="absolute inset-0 w-full h-full pointer-events-none"
+                      aria-hidden="true"
+                    >
+                      <rect
+                        x="6.5"
+                        y="6.5"
+                        width="51"
+                        height="51"
+                        rx="6"
+                        fill="none"
+                        stroke={
+                          cardVisibility === 'revealed'
+                            ? TILE_EFFECTS[trap.cardId].accentHex
+                            : isLight
+                              ? '#0F172A'
+                              : '#F8FAFC'
+                        }
+                        strokeOpacity={
+                          cardVisibility === 'revealed'
+                            ? 0.72
+                            : isLight
+                              ? 0.34
+                              : 0.44
+                        }
+                        strokeWidth="1.45"
+                        strokeDasharray="4.6 3.5"
+                        strokeLinecap="round"
+                      />
+                      {!piece && cardVisibility !== 'revealed' && (
+                        <polygon
+                          points="32,24.5 39.5,32 32,39.5 24.5,32"
+                          fill="none"
+                          stroke={isLight ? '#1E293B' : '#F8FAFC'}
+                          strokeOpacity={isLight ? 0.58 : 0.64}
+                          strokeWidth="1.5"
+                          strokeLinejoin="miter"
                         />
-                      ))}
+                      )}
+                    </svg>
+                    {!piece && cardVisibility === 'revealed' && (
+                      <TileArtwork id={trap.cardId} className="relative w-[62%] h-[62%] opacity-85" />
+                    )}
                   </span>
                 )}
 
@@ -724,23 +734,42 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   />
                 )}
 
-                {/* Active RNG Piece Kill Animations (Captures, False Floor, Poison) */}
-                {activeKills
-                  .filter((k) => k.square === sq)
-                  .map((kill) => (
-                    <PieceKillAnimation
-                      key={kill.id}
-                      piece={kill.piece}
-                      color={kill.color}
-                      pieceStyle={pieceStyle}
-                      style={kill.style}
-                    />
-                  ))}
               </button>
             );
           })
         )}
       </div>
+
+      {/* Top-Level RNG Piece Kill Animations (renders cleanly over neighboring squares) */}
+      {activeKills.length > 0 && (
+        <div
+          className="absolute inset-0 pointer-events-none z-30 overflow-visible"
+          aria-hidden="true"
+        >
+          {activeKills.map((kill) => {
+            const col = displayFiles.findIndex((f) => f === kill.square[0]);
+            const row = displayRanks.findIndex((r) => r === Number(kill.square[1]));
+            if (col < 0 || row < 0) return null;
+            return (
+              <div
+                key={kill.id}
+                className="absolute w-[12.5%] h-[12.5%] overflow-visible"
+                style={{
+                  left: `${col * 12.5}%`,
+                  top: `${row * 12.5}%`,
+                }}
+              >
+                <PieceKillAnimation
+                  piece={kill.piece}
+                  color={kill.color}
+                  pieceStyle={pieceStyle}
+                  style={kill.style}
+                />
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Smooth Floating Piece Ghost while Dragging */}
       {dragGhost && (
@@ -802,7 +831,6 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
           tiles={dealingOverlay.tiles}
           orientation={orientation}
           activeIndex={dealingOverlay.activeIndex}
-          placedInBatch={dealingOverlay.placedInBatch}
           isStamping={dealingOverlay.isStamping}
           isMidMatch={dealingOverlay.isMidMatch}
         />

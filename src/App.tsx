@@ -13,6 +13,7 @@ import {
   Crown,
   EyeOff,
   Flag,
+  Flame,
   Heart,
   Lock,
   Moon,
@@ -23,7 +24,6 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sun,
-  Undo2,
   Volume2,
   VolumeX,
   X,
@@ -48,7 +48,6 @@ import {
   extractSnapshot,
   makeInitialSnapshot,
   replayDuelTokens,
-  undoTimeline,
 } from './engine/matchRules';
 import {
   applyBossMatchConfig,
@@ -86,8 +85,12 @@ import { soundEngine } from './utils/sound';
 import {
   applyMatchResultToStats,
   applyTileTriggerToStats,
+  computeNextDailyStreak,
+  getDailyStreakStatus,
   loadPlayerStats,
+  recordDailyStreakCompletion,
   resetPlayerStats,
+  type DailyStreakTransition,
   type PlayerStats,
 } from './utils/stats';
 import {
@@ -184,6 +187,14 @@ export default function App() {
 
   // Personal offline stats & saved game history
   const [stats, setStats] = useState<PlayerStats>(() => loadPlayerStats());
+  const statsRef = useRef<PlayerStats>(stats);
+  statsRef.current = stats;
+  const dailyStreakStatus = useMemo(() => getDailyStreakStatus(stats), [stats]);
+  const [lastMatchStreakNotice, setLastMatchStreakNotice] = useState<{
+    kind: DailyStreakTransition | 'resigned';
+    streak: number;
+    isNewBest: boolean;
+  } | null>(null);
   const [history, setHistory] = useState<SavedGameRecord[]>(() => loadGameHistory());
   const [isArchivedReview, setIsArchivedReview] = useState<boolean>(false);
   const matchRecordedRef = useRef<boolean>(false);
@@ -224,10 +235,6 @@ export default function App() {
       enabledCardIds: base?.enabledCardIds ?? [...ALL_TILE_EFFECT_IDS],
     };
   });
-
-  const handleUpdateSetup = useCallback((patch: Partial<MatchSetup>) => {
-    setSetup((prev) => ({ ...prev, ...patch }));
-  }, []);
 
   // Complete move timeline (index 0 = starting position, last index = live game state)
   const [timeline, setTimeline] = useState<Snapshot[]>(() => {
@@ -280,7 +287,6 @@ export default function App() {
     isStamping: false,
     isMidMatch: false,
   });
-  const [recentDroppedSquares, setRecentDroppedSquares] = useState<Square[]>([]);
   const dealTimersRef = useRef<number[]>([]);
   const moveListRef = useRef<HTMLDivElement | null>(null);
   const [statusHint, setStatusHint] = useState<string | null>(() => {
@@ -489,6 +495,25 @@ export default function App() {
       resultLabel = 'Match drawn';
     }
 
+    const playedToCompletion = !resignedBy && livePly > 0;
+    const completedAt = new Date();
+
+    if (playedToCompletion) {
+      const nextDaily = computeNextDailyStreak(statsRef.current, completedAt);
+      setLastMatchStreakNotice({
+        kind: nextDaily.transition,
+        streak: nextDaily.dailyStreak,
+        isNewBest: nextDaily.isNewBest,
+      });
+    } else if (resignedBy) {
+      const currentDaily = getDailyStreakStatus(statsRef.current, completedAt);
+      setLastMatchStreakNotice({
+        kind: 'resigned',
+        streak: currentDaily.activeStreak,
+        isNewBest: false,
+      });
+    }
+
     let outcome: SavedGameOutcome = 'finished';
     if (config.mode === 'bot') {
       const botOutcome: 'win' | 'loss' | 'draw' =
@@ -507,12 +532,19 @@ export default function App() {
           isChaos: config.cardsEnabled,
           playerMoves,
           playerCaptures,
+          playedToCompletion,
+          now: completedAt,
         })
       );
-    } else if (config.mode === 'p2p') {
-      outcome = winnerColor === null ? 'draw' : winnerColor === p2pMyColor ? 'win' : 'loss';
     } else {
-      outcome = winnerColor === null ? 'draw' : 'finished';
+      if (config.mode === 'p2p') {
+        outcome = winnerColor === null ? 'draw' : winnerColor === p2pMyColor ? 'win' : 'loss';
+      } else {
+        outcome = winnerColor === null ? 'draw' : 'finished';
+      }
+      if (playedToCompletion) {
+        setStats((prev) => recordDailyStreakCompletion(prev, completedAt));
+      }
     }
 
     const bot = config.mode === 'bot' ? getBotById(config.botId) : null;
@@ -596,13 +628,6 @@ export default function App() {
     const t = window.setTimeout(() => setStatusHint(null), 3800);
     return () => window.clearTimeout(t);
   }, [dealingState.active, showIntro, showSplash, statusHint]);
-
-  // Keep newly dropped mid-match tile squares highlighted for a few seconds after the gloves finish
-  useEffect(() => {
-    if (recentDroppedSquares.length === 0 || dealingState.active) return;
-    const t = window.setTimeout(() => setRecentDroppedSquares([]), 3400);
-    return () => window.clearTimeout(t);
-  }, [dealingState.active, recentDroppedSquares]);
 
   // Auto-dismiss triggered tile reveal banner after 6.5s (pauses while expanded so user can read comfortably)
   useEffect(() => {
@@ -796,6 +821,7 @@ export default function App() {
       setActiveKills([]);
       setResignedBy(null);
       setTimedOutBy(null);
+      setLastMatchStreakNotice(null);
       setShowGameOverModal(false);
       setBotThinking(false);
       setClocks(tc.initialMs > 0 ? { w: tc.initialMs, b: tc.initialMs } : null);
@@ -806,8 +832,6 @@ export default function App() {
       if (effectiveCfg.mode !== 'link' && window.location.hash.includes('duel=')) {
         window.history.replaceState(null, '', window.location.pathname);
       }
-
-      setRecentDroppedSquares([]);
 
       if (effectiveCfg.cardsEnabled && initialTraps.length > 0) {
         runDealingChoreography(initialTraps, 0, false);
@@ -824,6 +848,65 @@ export default function App() {
       }
     },
     [clearDealTimers, runDealingChoreography]
+  );
+
+  const handleUpdateSetup = useCallback(
+    (patch: Partial<MatchSetup>) => {
+      const nextSetup: MatchSetup = { ...setup, ...patch };
+      setSetup(nextSetup);
+
+      const hasTilePatch =
+        'cardsEnabled' in patch ||
+        'cardCount' in patch ||
+        'cardVisibility' in patch ||
+        'enabledCardIds' in patch ||
+        'midMatchDrops' in patch;
+
+      // When the board is idle (before move 1 on a standard bot board), mirror Tiles-screen
+      // edits directly onto the waiting board without leaving the Tiles tab.
+      if (
+        hasTilePatch &&
+        livePly === 0 &&
+        gameState === 'PLAYING' &&
+        config.mode === 'bot' &&
+        !isBossId(config.botId) &&
+        !isArchivedReview
+      ) {
+        clearDealTimers();
+        const nextSeed = generateSeed();
+        const nextCfg: MatchConfig = {
+          ...config,
+          cardsEnabled: nextSetup.cardsEnabled,
+          cardVisibility: nextSetup.cardVisibility,
+          enabledCardIds: nextSetup.enabledCardIds,
+          cardCount: nextSetup.cardCount,
+          midMatchDrops: nextSetup.midMatchDrops,
+          seed: nextSeed,
+        };
+        const nextTraps = nextCfg.cardsEnabled
+          ? generateBoardTraps(nextCfg.seed, nextCfg.enabledCardIds, nextCfg.cardCount)
+          : [];
+        setConfig(nextCfg);
+        setTimeline([
+          makeInitialSnapshot(
+            nextTraps,
+            undefined,
+            createInitialBossState(nextCfg.botId, nextCfg.playerColor)
+          ),
+        ]);
+        setViewPly(0);
+        setDealingState({
+          active: false,
+          batchTiles: [],
+          baseVisibleCount: 0,
+          placedInBatch: 0,
+          activeIndex: 0,
+          isStamping: false,
+          isMidMatch: false,
+        });
+      }
+    },
+    [clearDealTimers, config, gameState, isArchivedReview, livePly, setup]
   );
 
   // Load incoming #duel=... hash on initial boot and build complete scrubbable timeline
@@ -914,15 +997,12 @@ export default function App() {
         const baseCount = res.next.traps.length - res.next.droppedTiles.length;
         const droppedSquares = res.next.droppedTiles.map((t) => t.square);
         const sqList = droppedSquares.join(' and ');
-        setRecentDroppedSquares(droppedSquares);
         runDealingChoreography(res.next.droppedTiles, baseCount, true);
         setStatusHint(
           res.next.bossEvent?.abilityName === 'Living Chronicle'
             ? `The Storywalker inscribed ${droppedSquares.length} Fate Tiles on ${sqList}.`
             : `Game Master placed ${droppedSquares.length} new tiles on ${sqList}.`
         );
-      } else {
-        setRecentDroppedSquares([]);
       }
 
       if (res.next.sound === 'gameover') soundEngine.playGameOver();
@@ -1085,8 +1165,7 @@ export default function App() {
                 : 750;
 
     const hasBoardTiles = config.cardsEnabled || liveSnap.traps.length > 0;
-    const effectiveVisibility =
-      config.cardsEnabled ? config.cardVisibility : 'revealed';
+    const effectiveVisibility = config.cardVisibility;
 
     const revealedTraps =
       hasBoardTiles && effectiveVisibility === 'revealed'
@@ -1176,28 +1255,6 @@ export default function App() {
     p2pStatus,
   ]);
 
-  // Undo handler (pops 2 plies vs bot so it returns cleanly to player's turn)
-  const handleUndo = () => {
-    if (botThinking) return;
-    const { timeline: nextTimeline, targetPly, didUndo } = undoTimeline(timeline, {
-      mode: config.mode,
-      playerColor: config.playerColor,
-      currentTurn,
-    });
-    if (!didUndo) return;
-    setTimeline(nextTimeline);
-    setViewPly(targetPly);
-    setGameState('PLAYING');
-    setShowGameOverModal(false);
-    setResignedBy(null);
-    setTimedOutBy(null);
-    setActiveReveal(null);
-    setExpandedEffect(false);
-    setActiveBossEvent(null);
-    setRecentDroppedSquares([]);
-    setActiveKills([]);
-  };
-
   const handleResign = () => {
     if (gameState !== 'PLAYING') return;
     const resigningColor =
@@ -1219,8 +1276,17 @@ export default function App() {
     const newSeed = generateSeed();
     if (config.mode === 'p2p' && p2pStatus === 'connected') {
       p2pRef.current?.send({ type: 'rematch', seed: newSeed });
+      startMatch({ ...config, seed: newSeed });
+      return;
     }
-    startMatch({ ...config, seed: newSeed });
+    startMatch({
+      ...config,
+      cardVisibility: setup.cardVisibility,
+      enabledCardIds: setup.enabledCardIds,
+      cardCount: setup.cardCount,
+      midMatchDrops: setup.midMatchDrops,
+      seed: newSeed,
+    });
   };
 
   const handleStartConfiguredMatch = useCallback(() => {
@@ -1280,7 +1346,6 @@ export default function App() {
       setClocks(null);
       setGameState('GAME_OVER');
       setOrientation(record.config.mode === 'local' ? 'w' : record.playerColor);
-      setRecentDroppedSquares([]);
       setDealingState({
         active: false,
         batchTiles: [],
@@ -1456,6 +1521,9 @@ export default function App() {
     const adv = side === 'w' ? material.whiteAdvantage : -material.whiteAdvantage;
     const isTurn = !isReviewingHistory && gameState === 'PLAYING' && currentTurn === side;
     const isBotSide = config.mode === 'bot' && side !== config.playerColor;
+    const isHumanYou =
+      (config.mode === 'bot' && side === config.playerColor) ||
+      (config.mode === 'p2p' && side === p2pMyColor);
     const sideMs = clocks ? clocks[side] : null;
     const lowClock = sideMs !== null && sideMs <= 30_000;
     const critClock = sideMs !== null && sideMs <= 10_000;
@@ -1488,6 +1556,23 @@ export default function App() {
               <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate shrink-0">
                 {info.name}
               </span>
+              {isHumanYou && dailyStreakStatus.activeStreak > 0 && (
+                <span
+                  title={
+                    dailyStreakStatus.completedToday
+                      ? `Daily streak: ${dailyStreakStatus.activeStreak} ${dailyStreakStatus.activeStreak === 1 ? 'day' : 'days'} (active today)`
+                      : `Daily streak: ${dailyStreakStatus.activeStreak} ${dailyStreakStatus.activeStreak === 1 ? 'day' : 'days'} — complete a game today to extend`
+                  }
+                  className={`inline-flex items-center gap-0.5 font-mono text-[11px] font-semibold tabular-nums shrink-0 ${
+                    dailyStreakStatus.completedToday
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-amber-600/70 dark:text-amber-400/70'
+                  }`}
+                >
+                  <Flame className="w-3 h-3 shrink-0" />
+                  {dailyStreakStatus.activeStreak}d
+                </span>
+              )}
               <span className="hidden @[310px]:inline text-xs text-slate-500 dark:text-slate-400 truncate">
                 {info.sub}
               </span>
@@ -2143,19 +2228,6 @@ export default function App() {
       {/* Row B: Match Actions · Locked/Unlocked Tiles */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-800">
         <div className="flex flex-wrap items-center gap-1 @[300px]:gap-1.5">
-          {gameState !== 'GAME_OVER' && (
-            <button
-              type="button"
-              onClick={handleUndo}
-              disabled={livePly === 0 || config.mode === 'p2p' || botThinking || isArchivedReview}
-              title="Undo move"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Undo2 className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden @[290px]:inline">Undo</span>
-            </button>
-          )}
-
           <button
             type="button"
             onClick={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
@@ -2225,6 +2297,10 @@ export default function App() {
             startMatch({
               ...config,
               cardsEnabled: nextEnabled,
+              cardVisibility: setup.cardVisibility,
+              enabledCardIds: setup.enabledCardIds,
+              cardCount: setup.cardCount,
+              midMatchDrops: setup.midMatchDrops,
               seed: generateSeed(),
             });
           }}
@@ -2235,7 +2311,7 @@ export default function App() {
                 ? 'Tile Effects are locked until this game ends'
                 : config.cardsEnabled
                   ? 'Switch to Classic Chess'
-                  : 'Enable Mystery Tile Effects'
+                  : `Enable Tile Effects (${setup.cardCount} ${setup.cardVisibility === 'hidden' ? 'hidden' : 'revealed'} tiles${setup.midMatchDrops ? ' + drops' : ''})`
           }
           className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
             isCardsLocked ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'
@@ -2355,6 +2431,10 @@ export default function App() {
                 mode: 'local',
                 autoFlipLocal,
                 cardsEnabled: withCards,
+                cardVisibility: setup.cardVisibility,
+                enabledCardIds: setup.enabledCardIds,
+                cardCount: setup.cardCount,
+                midMatchDrops: setup.midMatchDrops,
                 timeControl,
                 seed: generateSeed(),
               });
@@ -2365,6 +2445,10 @@ export default function App() {
                 mode: 'link',
                 playerColor: hostColor,
                 cardsEnabled: withCards,
+                cardVisibility: setup.cardVisibility,
+                enabledCardIds: setup.enabledCardIds,
+                cardCount: setup.cardCount,
+                midMatchDrops: setup.midMatchDrops,
                 timeControl: 'untimed',
                 seed: generateSeed(),
               });
@@ -2377,6 +2461,10 @@ export default function App() {
                 mode: 'p2p',
                 playerColor: hostColor,
                 cardsEnabled: withCards,
+                cardVisibility: setup.cardVisibility,
+                enabledCardIds: setup.enabledCardIds,
+                cardCount: setup.cardCount,
+                midMatchDrops: setup.midMatchDrops,
                 timeControl,
                 seed: generateSeed(),
               };
@@ -2409,16 +2497,18 @@ export default function App() {
         {activeTab === 'play' && (
           <div className="h-full w-full [container-type:size] overflow-y-auto wide:overflow-hidden">
             <div
-              className={`min-h-full w-full max-w-[1320px] mx-auto px-2 sm:px-5 wide:px-4 py-1 sm:py-2 wide:py-2 flex flex-col items-center justify-center wide:gap-4 lg:gap-6 [--board-sq:min(calc(100cqh-16px),calc(100cqw-344px),760px)] lg:[--board-sq:min(calc(100cqh-20px),calc(100cqw-392px),760px)] xl:[--board-sq:min(calc(100cqh-24px),calc(100cqw-432px),800px)] ${
+              className={`min-h-full w-full max-w-[1320px] mx-auto px-2 sm:px-5 wide:px-4 pt-1 pb-2 sm:pt-1.5 sm:pb-2.5 wide:py-2 flex flex-col items-center justify-start wide:justify-center wide:gap-4 lg:gap-6 [--board-sq:min(calc(100cqh-16px),calc(100cqw-344px),760px)] lg:[--board-sq:min(calc(100cqh-20px),calc(100cqw-392px),760px)] xl:[--board-sq:min(calc(100cqh-24px),calc(100cqw-432px),800px)] ${
                 boardSide === 'right' ? 'wide:flex-row-reverse' : 'wide:flex-row'
               }`}
             >
-            {/* Primary Board Column: Full-height hero square in Landscape (wide:), balanced vertical stack in Portrait */}
+            {/* Primary Board Column: Full-height hero square in Landscape (wide:), top-anchored full-width stack in Portrait */}
             <div
               className={`w-full mx-auto wide:mx-0 flex flex-col wide:w-auto wide:max-w-none wide:shrink-0 ${
-                showDockTicker || activeBossDef
-                  ? 'max-w-[min(100%,720px,calc(100cqh-196px))]'
-                  : 'max-w-[min(100%,720px,calc(100cqh-146px))]'
+                activeBossDef
+                  ? 'max-w-[min(100%,720px,calc(100cqh-178px))]'
+                  : showDockTicker
+                    ? 'max-w-[min(100%,720px,calc(100cqh-138px))]'
+                    : 'max-w-[min(100%,720px,calc(100cqh-108px))]'
               }`}
             >
               {/* Portrait-only Top Opponent Strip */}
@@ -2449,7 +2539,7 @@ export default function App() {
                         : viewedSnap.traps
                     }
                     cardsEnabled={config.cardsEnabled || viewedSnap.traps.length > 0}
-                    cardVisibility={config.cardsEnabled ? config.cardVisibility : 'revealed'}
+                    cardVisibility={config.cardVisibility}
                     stasisLock={viewedSnap.stasisLock}
                     wards={viewedSnap.wards}
                     lineBarrier={viewedSnap.lineBarrier}
@@ -2469,7 +2559,6 @@ export default function App() {
                           }
                         : null
                     }
-                    recentDroppedSquares={isReviewingHistory ? [] : recentDroppedSquares}
                     onAttemptMove={(from, to, promo) => commitMove(from, to, promo)}
                     onStatusHint={setStatusHint}
                   />
@@ -2556,7 +2645,7 @@ export default function App() {
               <div className="wide:hidden">{renderPlayerStrip(bottomColor)}</div>
 
               {/* Portrait-only Compact Control Dock directly beneath "You" strip */}
-              <div className="wide:hidden @container rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151921] px-2.5 py-2 space-y-1.5">
+              <div className="wide:hidden @container rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151921] px-2.5 py-1.5 space-y-1.5">
                 {renderBossStrip()}
                 {renderDockTicker()}
                 {renderPlaybackAndControls()}
@@ -2800,6 +2889,31 @@ export default function App() {
             <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
               {gameOverSummary.detail}
             </p>
+            {lastMatchStreakNotice && !isArchivedReview && (
+              lastMatchStreakNotice.kind !== 'resigned' ? (
+                <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/8 dark:bg-amber-500/10 px-3 py-2 flex items-center justify-center gap-2 text-xs">
+                  <Flame className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                    Daily streak: {lastMatchStreakNotice.streak}{' '}
+                    {lastMatchStreakNotice.streak === 1 ? 'day' : 'days'}
+                  </span>
+                  <span className="text-slate-500 dark:text-slate-400">·</span>
+                  <span className="text-amber-700 dark:text-amber-300 font-medium">
+                    {lastMatchStreakNotice.kind === 'extended'
+                      ? lastMatchStreakNotice.isNewBest
+                        ? 'Extended · New best'
+                        : 'Extended today'
+                      : lastMatchStreakNotice.kind === 'started'
+                        ? 'Activated today'
+                        : 'Active today'}
+                  </span>
+                </div>
+              ) : !dailyStreakStatus.completedToday ? (
+                <div className="mt-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0E1116]/60 px-3 py-2 text-xs text-slate-500 dark:text-slate-400">
+                  Play a match to completion to activate today&apos;s daily streak.
+                </div>
+              ) : null
+            )}
             <div className="mt-6 space-y-2.5">
               <button
                 type="button"
