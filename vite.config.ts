@@ -20,8 +20,8 @@ export default defineConfig(() => {
           short_name: 'Chaos Chess',
           description:
             'Tactical chess PWA with ELO-calibrated bots, serverless two-player duels, and 12 mystery Tile Effects.',
-          theme_color: '#111418',
-          background_color: '#111418',
+          theme_color: '#0E1116',
+          background_color: '#0E1116',
           display: 'standalone',
           start_url: './',
           scope: './',

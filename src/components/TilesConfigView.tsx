@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { PieceSymbol } from 'chess.js';
-import { Play } from 'lucide-react';
+import { Lock, Play } from 'lucide-react';
+import { getBossDef } from '../engine/bosses';
+import { getBotById } from '../engine/chessEngine';
 import { ALL_TILE_EFFECT_IDS, TILE_EFFECTS } from '../engine/traps';
 import type { MatchSetup, PieceStyleId, TileEffectId } from '../types/chess';
 import { soundEngine } from '../utils/sound';
@@ -86,6 +88,15 @@ export const TilesConfigView: React.FC<TilesConfigViewProps> = ({
     }, durationMs);
   };
 
+  const selectedBoss = getBossDef(setup.botId);
+  const selectedBot = getBotById(setup.botId);
+  const isBossLocked = Boolean(selectedBoss);
+
+  const effectiveCardsEnabled = selectedBoss ? true : setup.cardsEnabled;
+  const effectiveEnabledIds = selectedBoss
+    ? selectedBoss.tilePreset.enabledCardIds
+    : setup.enabledCardIds;
+
   const hazardIds = ALL_TILE_EFFECT_IDS.filter((id) => TILE_EFFECTS[id].kind === 'hazard');
   const boonIds = ALL_TILE_EFFECT_IDS.filter((id) => TILE_EFFECTS[id].kind === 'boon');
 
@@ -100,6 +111,7 @@ export const TilesConfigView: React.FC<TilesConfigViewProps> = ({
           : 'custom';
 
   const handleToggleTile = (id: TileEffectId) => {
+    if (isBossLocked) return;
     const exists = setup.enabledCardIds.includes(id);
     if (exists && setup.enabledCardIds.length === 1) return;
     const next = exists
@@ -112,7 +124,7 @@ export const TilesConfigView: React.FC<TilesConfigViewProps> = ({
   };
 
   const handleSetPool = (ids: TileEffectId[]) => {
-    if (ids.length === 0) return;
+    if (isBossLocked || ids.length === 0) return;
     onUpdateSetup({
       cardsEnabled: true,
       enabledCardIds: ids,
@@ -147,111 +159,142 @@ export const TilesConfigView: React.FC<TilesConfigViewProps> = ({
         onStartMatch={onStartMatch}
       />
 
-      {/* Simple 4-Option Tile Mode Picker */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        {TILE_MODES.map((mode) => {
-          const selected = activeModeId === mode.id;
-          return (
-            <button
-              key={mode.id}
-              type="button"
-              onClick={() => onUpdateSetup(mode.apply)}
-              className={`flex flex-col items-start rounded-xl border px-4 py-3 text-left transition-colors cursor-pointer ${
-                selected
-                  ? 'border-[#0F766E] dark:border-teal-500/80 bg-teal-50/40 dark:bg-teal-950/20'
-                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151921] hover:border-slate-300 dark:hover:border-slate-700'
-              }`}
-            >
-              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                {mode.label}
-              </span>
-              <span className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                {mode.detail}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Compact Fine-Tune Strip (shown only when Chaos Tiles are active) */}
-      {setup.cardsEnabled && (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151921] px-4 py-3.5 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-4 sm:gap-6">
-            <div className="flex items-center gap-2.5">
-              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                Tiles
-              </span>
-              <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800/90">
-                <button
-                  type="button"
-                  onClick={() => onUpdateSetup({ cardVisibility: 'hidden' })}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                    setup.cardVisibility === 'hidden'
-                      ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  Hidden
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onUpdateSetup({ cardVisibility: 'revealed' })}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                    setup.cardVisibility === 'revealed'
-                      ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  Revealed
-                </button>
-              </div>
+      {selectedBoss ? (
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151921] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0 mt-0.5">
+              <Lock className="w-4 h-4" />
             </div>
-
-            <div className="flex items-center gap-2.5">
-              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                Count
-              </span>
-              <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800/90">
-                {[4, 8, 12, 16].map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    onClick={() => onUpdateSetup({ cardCount: n })}
-                    className={`px-2.5 py-1.5 font-mono tabular-nums text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                      setup.cardCount === n
-                        ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    {n}
-                  </button>
-                ))}
-              </div>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {selectedBot.name} — {selectedBoss.tilePreset.deckLabel}
+              </p>
+              <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                Boss encounters always play in hidden Chaos mode with{' '}
+                {selectedBoss.tilePreset.cardCount} hidden tiles
+                {selectedBoss.tilePreset.midMatchDrops ? ' and mid-match drops' : ''}. No setup
+                required — switch to a standard bot to customize tiles freely.
+              </p>
             </div>
           </div>
 
-          <label className="flex items-center gap-2.5 cursor-pointer select-none">
-            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-              Mid-match drops (+2 every 10 moves)
-            </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={setup.midMatchDrops}
-              aria-label="Toggle Mid-Match Drops"
-              onClick={() => onUpdateSetup({ midMatchDrops: !setup.midMatchDrops })}
-              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                setup.midMatchDrops ? 'bg-[#0F766E]' : 'bg-slate-300 dark:bg-slate-700'
-              }`}
-            >
-              <span
-                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${
-                  setup.midMatchDrops ? 'translate-x-5' : 'translate-x-0.5'
-                }`}
-              />
-            </button>
-          </label>
+          <button
+            type="button"
+            onClick={onOpenBots}
+            className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+          >
+            Switch Bot
+          </button>
         </div>
+      ) : (
+        <>
+          {/* Simple 4-Option Tile Mode Picker */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            {TILE_MODES.map((mode) => {
+              const selected = activeModeId === mode.id;
+              return (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => onUpdateSetup(mode.apply)}
+                  className={`flex flex-col items-start rounded-xl border px-4 py-3 text-left transition-colors cursor-pointer ${
+                    selected
+                      ? 'border-[#0F766E] dark:border-teal-500/80 bg-teal-50/40 dark:bg-teal-950/20'
+                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151921] hover:border-slate-300 dark:hover:border-slate-700'
+                  }`}
+                >
+                  <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {mode.label}
+                  </span>
+                  <span className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    {mode.detail}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Compact Fine-Tune Strip (shown only when Chaos Tiles are active) */}
+          {setup.cardsEnabled && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151921] px-4 py-3.5 flex flex-wrap items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-4 sm:gap-6">
+                <div className="flex items-center gap-2.5">
+                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Tiles
+                  </span>
+                  <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800/90">
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSetup({ cardVisibility: 'hidden' })}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                        setup.cardVisibility === 'hidden'
+                          ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      Hidden
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSetup({ cardVisibility: 'revealed' })}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                        setup.cardVisibility === 'revealed'
+                          ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      Revealed
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2.5">
+                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Count
+                  </span>
+                  <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800/90">
+                    {[4, 8, 12, 16].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => onUpdateSetup({ cardCount: n })}
+                        className={`px-2.5 py-1.5 font-mono tabular-nums text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                          setup.cardCount === n
+                            ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  Mid-match drops (+2 every 10 moves)
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={setup.midMatchDrops}
+                  aria-label="Toggle Mid-Match Drops"
+                  onClick={() => onUpdateSetup({ midMatchDrops: !setup.midMatchDrops })}
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                    setup.midMatchDrops ? 'bg-[#0F766E]' : 'bg-slate-300 dark:bg-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${
+                      setup.midMatchDrops ? 'translate-x-5' : 'translate-x-0.5'
+                    }`}
+                  />
+                </button>
+              </label>
+            </div>
+          )}
+        </>
       )}
 
       {/* Tile Effects Pool */}
@@ -259,56 +302,60 @@ export const TilesConfigView: React.FC<TilesConfigViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80 dark:border-slate-800">
           <div className="flex items-baseline gap-2">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Active Tile Effects
+              {selectedBoss ? selectedBoss.tilePreset.deckLabel : 'Active Tile Effects'}
             </h2>
             <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-              {setup.cardsEnabled
-                ? `${setup.enabledCardIds.length} of ${ALL_TILE_EFFECT_IDS.length} enabled`
-                : 'Tap any tile to enable'}
+              {selectedBoss
+                ? `${effectiveEnabledIds.length} of ${ALL_TILE_EFFECT_IDS.length} effects active · always hidden`
+                : setup.cardsEnabled
+                  ? `${setup.enabledCardIds.length} of ${ALL_TILE_EFFECT_IDS.length} enabled`
+                  : 'Tap any tile to enable'}
             </span>
           </div>
 
-          <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800/80">
-            <button
-              type="button"
-              onClick={() => handleSetPool([...ALL_TILE_EFFECT_IDS])}
-              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                setup.cardsEnabled && isAllPool
-                  ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-              }`}
-            >
-              All
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSetPool(boonIds)}
-              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                setup.cardsEnabled && isBoonsPool
-                  ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-              }`}
-            >
-              Boons
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSetPool(hazardIds)}
-              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
-                setup.cardsEnabled && isHazardsPool
-                  ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-              }`}
-            >
-              Hazards
-            </button>
-          </div>
+          {!isBossLocked && (
+            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800/80">
+              <button
+                type="button"
+                onClick={() => handleSetPool([...ALL_TILE_EFFECT_IDS])}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                  setup.cardsEnabled && isAllPool
+                    ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                }`}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSetPool(boonIds)}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                  setup.cardsEnabled && isBoonsPool
+                    ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                }`}
+              >
+                Boons
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSetPool(hazardIds)}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                  setup.cardsEnabled && isHazardsPool
+                    ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                }`}
+              >
+                Hazards
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {ALL_TILE_EFFECT_IDS.map((id) => {
             const tile = TILE_EFFECTS[id];
-            const active = setup.cardsEnabled && setup.enabledCardIds.includes(id);
+            const active = effectiveCardsEnabled && effectiveEnabledIds.includes(id);
             const isPreviewing = previewState?.id === id;
             const samplePiece = SAMPLE_PIECE_BY_EFFECT[id];
 
@@ -377,22 +424,34 @@ export const TilesConfigView: React.FC<TilesConfigViewProps> = ({
                       </span>
                     </div>
 
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={active}
-                      aria-label={`Toggle ${tile.name}`}
-                      onClick={() => handleToggleTile(id)}
-                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer mt-0.5 ${
-                        active ? 'bg-[#0F766E]' : 'bg-slate-300 dark:bg-slate-700'
-                      }`}
-                    >
+                    {isBossLocked ? (
                       <span
-                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${
-                          active ? 'translate-x-5' : 'translate-x-0.5'
+                        className={`text-[11px] font-medium mt-0.5 shrink-0 ${
+                          active
+                            ? 'text-[#0F766E] dark:text-teal-400'
+                            : 'text-slate-400 dark:text-slate-500'
                         }`}
-                      />
-                    </button>
+                      >
+                        {active ? 'In Deck' : 'Unused'}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={active}
+                        aria-label={`Toggle ${tile.name}`}
+                        onClick={() => handleToggleTile(id)}
+                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer mt-0.5 ${
+                          active ? 'bg-[#0F766E]' : 'bg-slate-300 dark:bg-slate-700'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${
+                            active ? 'translate-x-5' : 'translate-x-0.5'
+                          }`}
+                        />
+                      </button>
+                    )}
                   </div>
 
                   <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">

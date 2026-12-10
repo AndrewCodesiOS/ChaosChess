@@ -9,13 +9,47 @@
     <meta property="og:description" content="Tactical chess PWA with ELO-calibrated bots, serverless two-player duels, and 12 mystery Tile Effects." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#111418" />
+    <meta name="theme-color" content="#0E1116" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Chaos Chess" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <style>
+      html, body, #root {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background-color: #0E1116;
+      }
+      html:not(.dark),
+      html:not(.dark) body,
+      html:not(.dark) #root {
+        background-color: #F4F5F7;
+      }
+    </style>
+    <script>
+      (function () {
+        try {
+          var raw =
+            window.localStorage.getItem('gambit_prefs_v2') ||
+            window.localStorage.getItem('gambit_prefs_v1');
+          var isDark = true;
+          if (raw) {
+            var parsed = JSON.parse(raw);
+            if (parsed && typeof parsed.darkMode === 'boolean') {
+              isDark = parsed.darkMode;
+            }
+          }
+          document.documentElement.classList.toggle('dark', isDark);
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', isDark ? '#0E1116' : '#F4F5F7');
+        } catch (_) {}
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />

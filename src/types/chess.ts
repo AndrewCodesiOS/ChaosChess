@@ -152,6 +152,13 @@ export type BossId =
   | 'boss-shapeshifter'
   | 'boss-overseer';
 
+export interface BossTilePreset {
+  deckLabel: string;
+  cardCount: number;
+  enabledCardIds: TileEffectId[];
+  midMatchDrops: boolean;
+}
+
 export interface BossAbilityDef {
   id: BossId;
   title: string;
@@ -164,6 +171,7 @@ export interface BossAbilityDef {
   signatureMaxCharges: number;
   aiStyleName: string;
   aiStyleSummary: string;
+  tilePreset: BossTilePreset;
 }
 
 export interface BossMatchState {

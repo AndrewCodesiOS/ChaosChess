@@ -214,37 +214,3 @@ export const GameMasterDealerOverlay: React.FC<GameMasterDealerOverlayProps> = (
     </div>
   );
 };
-
-interface GameMasterReactionOverlayProps {
-  eventId: string;
-}
-
-/**
- * Brief dual 3D floating-hands reaction at the upper corners of the board
- * whenever a major Hazard triggers during a match.
- */
-export const GameMasterReactionOverlay: React.FC<GameMasterReactionOverlayProps> = ({
-  eventId,
-}) => {
-  return (
-    <div
-      key={`gm-react-${eventId}`}
-      className="absolute inset-0 pointer-events-none z-30 overflow-hidden"
-      style={{ perspective: '720px' }}
-      aria-hidden="true"
-    >
-      <div
-        className="absolute top-1.5 left-1.5 w-[17%] h-[17%] animate-gm-react"
-        style={{ transform: 'rotateX(12deg) rotateY(14deg)' }}
-      >
-        <MasterHandSvg side="left" pose="emblem" />
-      </div>
-      <div
-        className="absolute top-1.5 right-1.5 w-[17%] h-[17%] animate-gm-react"
-        style={{ transform: 'rotateX(12deg) rotateY(-14deg)' }}
-      >
-        <MasterHandSvg side="right" pose="emblem" />
-      </div>
-    </div>
-  );
-};

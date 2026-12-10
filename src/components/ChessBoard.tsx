@@ -18,7 +18,7 @@ import type {
 } from '../types/chess';
 import { getChaosLegalMoves, isSquareBlockedByBarrier, TILE_EFFECTS } from '../engine/traps';
 import { ChessPiece } from './ChessPiece';
-import { GameMasterDealerOverlay, GameMasterReactionOverlay } from './GameMasterHand';
+import { GameMasterDealerOverlay } from './GameMasterHand';
 import { PieceKillAnimation } from './PieceKillAnimation';
 import { TileArtwork } from './TileArtwork';
 import { TileEffectAnimation } from './TileEffectAnimation';
@@ -60,7 +60,6 @@ interface ChessBoardProps {
   poisonedPieces?: PoisonCurse[];
   activeAnimation?: TriggeredTileEvent | null;
   activeKills?: PieceKillEvent[];
-  gmReactionId?: string | null;
   dealingOverlay?: {
     tiles: BoardTrap[];
     activeIndex: number;
@@ -104,7 +103,6 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   poisonedPieces = [],
   activeAnimation = null,
   activeKills = [],
-  gmReactionId = null,
   dealingOverlay = null,
   recentDroppedSquares = [],
   onAttemptMove,
@@ -796,11 +794,6 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             markerEnd="url(#last-move-arrowhead)"
           />
         </svg>
-      )}
-
-      {/* Brief Game Master Hand Reaction on Dramatic Hazards */}
-      {gmReactionId && !dealingOverlay && (
-        <GameMasterReactionOverlay eventId={gmReactionId} />
       )}
 
       {/* Game Master Floating-Hand Tile-Placement Intro / Mid-Match Drop Overlay */}

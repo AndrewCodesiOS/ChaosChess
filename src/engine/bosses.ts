@@ -8,6 +8,7 @@ import type {
   BotProfile,
   ChaosLegalMove,
   LineBarrier,
+  MatchConfig,
   PoisonCurse,
   ShadowCloak,
   StasisLock,
@@ -48,7 +49,7 @@ export const BOSS_DEFS: Record<BossId, BossAbilityDef> = {
     accentHex: '#6366F1',
     passiveName: 'Smoke & Mirrors',
     passiveSummary:
-      'Conceals all board tiles as hidden mysteries and veils the piece it moves in Shadow Cloak every 4th turn.',
+      'Veils the piece it moves in Shadow Cloak every 4th turn amidst its hidden mirage board.',
     signatureName: 'Mirror Switch',
     signatureCondition: 'Activates when you capture one of its Knights, Bishops, Rooks, or Queen (2 charges).',
     signatureSummary:
@@ -57,6 +58,20 @@ export const BOSS_DEFS: Record<BossId, BossAbilityDef> = {
     aiStyleName: 'Trickster Tactician',
     aiStyleSummary:
       'Favors tricky Knight maneuvers, checks, forks, and daring mystery-tile gambits over quiet trades.',
+    tilePreset: {
+      deckLabel: 'Mirage Deck',
+      cardCount: 8,
+      enabledCardIds: [
+        'shadow_cloak',
+        'phantom_warp',
+        'false_floor',
+        'tempo_surge',
+        'chosen_one',
+        'aegis_ward',
+        'stasis_snare',
+      ],
+      midMatchDrops: false,
+    },
   },
   'boss-storywalker': {
     id: 'boss-storywalker',
@@ -64,7 +79,7 @@ export const BOSS_DEFS: Record<BossId, BossAbilityDef> = {
     accentHex: '#D97706',
     passiveName: 'Living Chronicle',
     passiveSummary:
-      'Inscribes 2 fresh Fate Tiles (Tempo Surge, Chosen One, Reinforce, or Phantom Warp) onto the board every 6 full moves.',
+      'Inscribes 2 fresh hidden Fate Tiles (Tempo Surge, Chosen One, Reinforce, or Phantom Warp) onto the board every 6 full moves.',
     signatureName: 'Plot Twist',
     signatureCondition: 'Activates once when its Queen falls or it drops 3+ points behind after losing a piece.',
     signatureSummary:
@@ -73,6 +88,20 @@ export const BOSS_DEFS: Record<BossId, BossAbilityDef> = {
     aiStyleName: 'Three-Act Narrator',
     aiStyleSummary:
       'Develops cleanly in Act I, hunts tile combos and king attacks in Act II, and pushes passed pawns relentlessly in Act III.',
+    tilePreset: {
+      deckLabel: 'Chronicle Deck',
+      cardCount: 6,
+      enabledCardIds: [
+        'tempo_surge',
+        'chosen_one',
+        'reinforce',
+        'aegis_ward',
+        'phantom_warp',
+        'poison_curse',
+        'pawn_ascension',
+      ],
+      midMatchDrops: false,
+    },
   },
   'boss-shapeshifter': {
     id: 'boss-shapeshifter',
@@ -89,6 +118,20 @@ export const BOSS_DEFS: Record<BossId, BossAbilityDef> = {
     aiStyleName: 'Predatory Absorber',
     aiStyleSummary:
       'Actively hunts upward captures where pawns or minor pieces absorb stronger enemy pieces into its army.',
+    tilePreset: {
+      deckLabel: 'Metamorphosis Deck',
+      cardCount: 8,
+      enabledCardIds: [
+        'pawn_ascension',
+        'shatter_hex',
+        'chosen_one',
+        'poison_curse',
+        'aegis_ward',
+        'reinforce',
+        'false_floor',
+      ],
+      midMatchDrops: true,
+    },
   },
   'boss-overseer': {
     id: 'boss-overseer',
@@ -105,6 +148,21 @@ export const BOSS_DEFS: Record<BossId, BossAbilityDef> = {
     aiStyleName: 'Fortress Authoritarian',
     aiStyleSummary:
       'Seizes open files with Rooks, fortifies its King early, suppresses enemy space, and avoids reckless tile gambles.',
+    tilePreset: {
+      deckLabel: 'Panopticon Deck',
+      cardCount: 10,
+      enabledCardIds: [
+        'line_barrier',
+        'stasis_snare',
+        'aegis_ward',
+        'false_floor',
+        'shatter_hex',
+        'poison_curse',
+        'shadow_cloak',
+        'tempo_surge',
+      ],
+      midMatchDrops: true,
+    },
   },
 };
 
@@ -181,6 +239,23 @@ export function isBossId(id: string): id is BossId {
 
 export function getBossDef(botId: string): BossAbilityDef | null {
   return isBossId(botId) ? BOSS_DEFS[botId] : null;
+}
+
+/**
+ * Enforces Chaos-only hidden tile presets automatically for all Boss encounters.
+ * Standard ladder bots and multiplayer matches pass through untouched.
+ */
+export function applyBossMatchConfig(cfg: MatchConfig): MatchConfig {
+  if (cfg.mode !== 'bot' || !isBossId(cfg.botId)) return cfg;
+  const preset = BOSS_DEFS[cfg.botId].tilePreset;
+  return {
+    ...cfg,
+    cardsEnabled: true,
+    cardVisibility: 'hidden',
+    cardCount: preset.cardCount,
+    enabledCardIds: [...preset.enabledCardIds],
+    midMatchDrops: preset.midMatchDrops,
+  };
 }
 
 export function createInitialBossState(

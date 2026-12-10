@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Chess, type Square } from 'chess.js';
 import {
+  applyBossMatchConfig,
   BOSS_PROFILES,
   computeBossAiMoveBias,
   createInitialBossState,
@@ -89,6 +90,49 @@ describe('Boss Encounters — Registry & Initial State', () => {
 
     expect(createInitialBossState('club-1400', 'w')).toBeNull();
     expect(createInitialBossState('boss-overseer', 'b')?.bossColor).toBe('w');
+  });
+
+  it('enforces Chaos-only hidden tile presets automatically for all 4 bosses without affecting standard bots', () => {
+    for (const boss of BOSS_PROFILES) {
+      const preset = boss.boss!.tilePreset;
+      expect(preset.cardCount).toBeGreaterThanOrEqual(6);
+      expect(preset.enabledCardIds.length).toBeGreaterThanOrEqual(6);
+      for (const id of preset.enabledCardIds) {
+        expect(ALL_TILE_EFFECT_IDS).toContain(id);
+      }
+
+      const rawCfg = makeBossConfig(boss.id, {
+        cardsEnabled: false,
+        cardVisibility: 'revealed',
+        cardCount: 4,
+        enabledCardIds: ['reinforce'],
+        midMatchDrops: !preset.midMatchDrops,
+      });
+
+      const applied = applyBossMatchConfig(rawCfg);
+      expect(applied.cardsEnabled).toBe(true);
+      expect(applied.cardVisibility).toBe('hidden');
+      expect(applied.cardCount).toBe(preset.cardCount);
+      expect(applied.midMatchDrops).toBe(preset.midMatchDrops);
+      expect(applied.enabledCardIds).toEqual(preset.enabledCardIds);
+    }
+
+    // Standard ladder bots keep user-chosen Classic or Revealed Chaos settings untouched
+    const standardCfg = makeBossConfig('club-1400', {
+      cardsEnabled: false,
+      cardVisibility: 'revealed',
+      cardCount: 4,
+      enabledCardIds: ['reinforce'],
+      midMatchDrops: false,
+    });
+    expect(applyBossMatchConfig(standardCfg)).toEqual(standardCfg);
+
+    // Non-bot modes (e.g. local pass-and-play) are unaffected even if botId happened to hold a Boss ID
+    const localCfg: MatchConfig = {
+      ...makeBossConfig('boss-overseer', { cardsEnabled: false, cardVisibility: 'revealed' }),
+      mode: 'local',
+    };
+    expect(applyBossMatchConfig(localCfg)).toEqual(localCfg);
   });
 });
 

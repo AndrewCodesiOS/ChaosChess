@@ -1,6 +1,7 @@
 import React from 'react';
 import type { Color } from 'chess.js';
-import { Check } from 'lucide-react';
+import { Check, Lock } from 'lucide-react';
+import { getBossDef } from '../engine/bosses';
 import { BOSS_PROFILES, BOT_PROFILES } from '../engine/chessEngine';
 import {
   TIME_CONTROLS,
@@ -47,6 +48,8 @@ export const BotsView: React.FC<BotsViewProps> = ({
     const rec = stats.defeatedBots[b.id];
     return Boolean(rec && (rec.classic || rec.chaos));
   }).length;
+
+  const selectedBoss = getBossDef(setup.botId);
 
   return (
     <section className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8">
@@ -98,17 +101,27 @@ export const BotsView: React.FC<BotsViewProps> = ({
               ))}
             </div>
 
-            <button
-              type="button"
-              onClick={() => onUpdateSetup({ cardsEnabled: !setup.cardsEnabled })}
-              className={`px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
-                setup.cardsEnabled
-                  ? 'border-[#0F766E] bg-[#0F766E]/10 text-[#0F766E] dark:text-teal-300'
-                  : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              {setup.cardsEnabled ? `Tiles: ${setup.cardCount}` : 'Tiles: Off'}
-            </button>
+            {selectedBoss ? (
+              <span
+                title="Boss encounters automatically configure hidden Chaos tiles"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#0F766E]/60 bg-[#0F766E]/10 text-[#0F766E] dark:text-teal-300 whitespace-nowrap"
+              >
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>Chaos Auto ({selectedBoss.tilePreset.cardCount})</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onUpdateSetup({ cardsEnabled: !setup.cardsEnabled })}
+                className={`px-3 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                  setup.cardsEnabled
+                    ? 'border-[#0F766E] bg-[#0F766E]/10 text-[#0F766E] dark:text-teal-300'
+                    : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {setup.cardsEnabled ? `Tiles: ${setup.cardCount}` : 'Tiles: Off'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -268,7 +281,7 @@ export const BotsView: React.FC<BotsViewProps> = ({
             Boss Encounters
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Each Boss brings a permanent Passive rule, a conditional Signature ability, and a distinct AI strategy.
+            Chaos-only encounters—each Boss automatically sets its own hidden tile deck, Passive rule, Signature ability, and AI strategy.
           </p>
         </div>
 
@@ -352,6 +365,16 @@ export const BotsView: React.FC<BotsViewProps> = ({
                         {boss.aiStyleSummary}
                       </dd>
                     </div>
+
+                    <div>
+                      <dt className="font-semibold text-slate-800 dark:text-slate-100">
+                        Chaos Board — {boss.tilePreset.deckLabel}
+                      </dt>
+                      <dd className="mt-0.5 text-slate-600 dark:text-slate-300">
+                        {boss.tilePreset.cardCount} hidden mystery tiles
+                        {boss.tilePreset.midMatchDrops ? ' + mid-match drops' : ''} (auto-configured).
+                      </dd>
+                    </div>
                   </dl>
                 </div>
 
@@ -359,22 +382,12 @@ export const BotsView: React.FC<BotsViewProps> = ({
                   <div className="flex items-center gap-2 text-[11px]">
                     <span
                       className={
-                        record?.classic
-                          ? 'text-emerald-600 dark:text-emerald-400 font-medium'
-                          : 'text-slate-400 dark:text-slate-500'
-                      }
-                    >
-                      {record?.classic ? 'Classic ✓' : 'Classic'}
-                    </span>
-                    <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
-                    <span
-                      className={
-                        record?.chaos
+                        record?.chaos || record?.classic
                           ? 'text-teal-600 dark:text-teal-400 font-medium'
                           : 'text-slate-400 dark:text-slate-500'
                       }
                     >
-                      {record?.chaos ? 'Chaos ✓' : 'Chaos'}
+                      {record?.chaos || record?.classic ? 'Defeated ✓' : 'Chaos only'}
                     </span>
                   </div>
 

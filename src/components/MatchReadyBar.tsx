@@ -22,11 +22,15 @@ export const MatchReadyBar: React.FC<MatchReadyBarProps> = ({
 
   const sideLabel = setup.playerColor === 'w' ? 'White' : 'Black';
   const clockLabel = setup.timeControl === 'untimed' ? 'Untimed' : setup.timeControl;
-  const tilesLabel = setup.cardsEnabled
-    ? `${setup.cardCount} ${setup.cardVisibility === 'hidden' ? 'hidden' : 'revealed'} tiles${
-        setup.midMatchDrops ? ' + drops' : ''
+  const tilesLabel = bot.boss
+    ? `${bot.boss.tilePreset.cardCount} hidden tiles (auto)${
+        bot.boss.tilePreset.midMatchDrops ? ' + drops' : ''
       }`
-    : 'Classic (no tiles)';
+    : setup.cardsEnabled
+      ? `${setup.cardCount} ${setup.cardVisibility === 'hidden' ? 'hidden' : 'revealed'} tiles${
+          setup.midMatchDrops ? ' + drops' : ''
+        }`
+      : 'Classic (no tiles)';
 
   return (
     <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151921] px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
@@ -67,7 +71,7 @@ export const MatchReadyBar: React.FC<MatchReadyBarProps> = ({
             <span aria-hidden="true">·</span>
             <span
               className={
-                setup.cardsEnabled
+                bot.boss || setup.cardsEnabled
                   ? 'text-slate-700 dark:text-slate-200 font-medium'
                   : 'text-slate-500 dark:text-slate-400'
               }
@@ -79,13 +83,15 @@ export const MatchReadyBar: React.FC<MatchReadyBarProps> = ({
       </div>
 
       <div className="flex items-center justify-end gap-2.5 shrink-0">
-        <button
-          type="button"
-          onClick={onSwitchCompanion}
-          className="px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          {context === 'bots' ? 'Customize tiles' : 'Change bot'}
-        </button>
+        {!(context === 'bots' && bot.isBoss) && (
+          <button
+            type="button"
+            onClick={onSwitchCompanion}
+            className="px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {context === 'bots' ? 'Customize tiles' : 'Change bot'}
+          </button>
+        )}
         <button
           type="button"
           onClick={onStartMatch}

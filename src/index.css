@@ -236,13 +236,6 @@
   72% { opacity: 0.88; transform: scale(1.02); }
   100% { opacity: 0; transform: scale(1.14); }
 }
-@keyframes gmHazardReact {
-  0% { opacity: 0; transform: translate(24%, -26%) scale(0.82) rotate(14deg); }
-  22% { opacity: 1; transform: translate(0%, 0%) scale(1.02) rotate(-6deg); }
-  45% { opacity: 1; transform: translate(-4%, 4%) scale(0.95) rotate(-14deg); }
-  75% { opacity: 0.92; transform: translate(0%, -2%) scale(1) rotate(-4deg); }
-  100% { opacity: 0; transform: translate(20%, -22%) scale(0.85) rotate(12deg); }
-}
 .animate-barrier-sweep {
   animation: barrierSweep 950ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
@@ -255,29 +248,15 @@
 .animate-poison-cloud {
   animation: poisonCloud 1050ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
-.animate-gm-react {
-  animation: gmHazardReact 1100ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
 
-@keyframes splashEmblemIn {
+@keyframes splashContentIn {
   0% {
     opacity: 0;
-    transform: translateY(10px) scale(0.92);
+    transform: translate3d(0, 8px, 0) scale(0.985);
   }
   100% {
     opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes splashTitleIn {
-  0% {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
@@ -290,18 +269,14 @@
   }
 }
 
-.animate-splash-emblem {
-  animation: splashEmblemIn 460ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-.animate-splash-title {
-  animation: splashTitleIn 460ms cubic-bezier(0.16, 1, 0.3, 1) 120ms both;
-}
-.animate-splash-sub {
-  animation: splashTitleIn 440ms cubic-bezier(0.16, 1, 0.3, 1) 220ms both;
+.animate-splash-content {
+  will-change: opacity, transform;
+  animation: splashContentIn 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 .animate-splash-bar {
   transform-origin: left center;
-  animation: splashBarFill 1850ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both;
+  will-change: transform;
+  animation: splashBarFill 1150ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
 }
 
 /* =========================================================
@@ -468,9 +443,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .animate-subtle-pop,
-  .animate-splash-emblem,
-  .animate-splash-title,
-  .animate-splash-sub,
+  .animate-splash-content,
   .animate-splash-bar,
   .animate-kill-topple,
   .animate-kill-dust,
@@ -506,8 +479,7 @@
   .animate-barrier-sweep,
   .animate-chosen-crown,
   .animate-shadow-veil,
-  .animate-poison-cloud,
-  .animate-gm-react {
+  .animate-poison-cloud {
     animation: none;
   }
 }

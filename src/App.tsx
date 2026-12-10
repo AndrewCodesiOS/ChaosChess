@@ -50,7 +50,12 @@ import {
   replayDuelTokens,
   undoTimeline,
 } from './engine/matchRules';
-import { createInitialBossState, getBossDef } from './engine/bosses';
+import {
+  applyBossMatchConfig,
+  createInitialBossState,
+  getBossDef,
+  isBossId,
+} from './engine/bosses';
 import {
   TIME_CONTROLS,
   type BoardThemeId,
@@ -141,7 +146,8 @@ export default function App() {
 
   // Navigation & visual preferences
   const [activeTab, setActiveTab] = useState<NavTab>('play');
-  const [showSplash, setShowSplash] = useState<boolean>(true);
+  const [splashPhase, setSplashPhase] = useState<'holding' | 'fading' | 'done'>('holding');
+  const showSplash = splashPhase !== 'done';
   const [showIntro, setShowIntro] = useState<boolean>(false);
   const pendingFirstTimeIntroRef = useRef<boolean>(
     !hasSeenIntro() &&
@@ -156,8 +162,12 @@ export default function App() {
   const [boardSide, setBoardSide] = useState<'left' | 'right'>(initialPrefs.boardSide);
   const [showAppearance, setShowAppearance] = useState<boolean>(false);
 
+  const handleSplashRevealApp = useCallback(() => {
+    setSplashPhase((prev) => (prev === 'holding' ? 'fading' : prev));
+  }, []);
+
   const handleSplashComplete = useCallback(() => {
-    setShowSplash(false);
+    setSplashPhase('done');
     if (pendingFirstTimeIntroRef.current) {
       pendingFirstTimeIntroRef.current = false;
       setShowIntro(true);
@@ -179,22 +189,26 @@ export default function App() {
   const matchRecordedRef = useRef<boolean>(false);
 
   // Match configuration (restored automatically if an in-progress bot match was saved)
-  const [config, setConfig] = useState<MatchConfig>(
-    () =>
-      restoredMatch?.config ?? {
-        mode: 'bot',
-        botId: initialPrefs.botId,
-        playerColor: 'w',
-        autoFlipLocal: true,
-        cardsEnabled: false,
-        cardVisibility: 'hidden',
-        enabledCardIds: [...ALL_TILE_EFFECT_IDS],
-        cardCount: 4,
-        midMatchDrops: false,
-        timeControl: 'untimed',
-        seed: generateSeed(),
-      }
-  );
+  const initialBootConfig = useMemo<MatchConfig>(() => {
+    if (restoredMatch?.config) {
+      return restoredMatch.config;
+    }
+    return applyBossMatchConfig({
+      mode: 'bot',
+      botId: initialPrefs.botId,
+      playerColor: 'w',
+      autoFlipLocal: true,
+      cardsEnabled: false,
+      cardVisibility: 'hidden',
+      enabledCardIds: [...ALL_TILE_EFFECT_IDS],
+      cardCount: 4,
+      midMatchDrops: false,
+      timeControl: 'untimed',
+      seed: generateSeed(),
+    });
+  }, [initialPrefs.botId, restoredMatch]);
+
+  const [config, setConfig] = useState<MatchConfig>(() => initialBootConfig);
 
   // Shared pre-match draft shared between Bots & Tiles tabs so picking both before starting never interrupts an active game
   const [setup, setSetup] = useState<MatchSetup>(() => {
@@ -216,12 +230,25 @@ export default function App() {
   }, []);
 
   // Complete move timeline (index 0 = starting position, last index = live game state)
-  const [timeline, setTimeline] = useState<Snapshot[]>(
-    () =>
-      restoredMatch?.timeline ?? [
-        makeInitialSnapshot([], undefined, createInitialBossState(initialPrefs.botId, 'w')),
-      ]
-  );
+  const [timeline, setTimeline] = useState<Snapshot[]>(() => {
+    if (restoredMatch?.timeline) {
+      return restoredMatch.timeline;
+    }
+    const bootTraps = initialBootConfig.cardsEnabled
+      ? generateBoardTraps(
+          initialBootConfig.seed,
+          initialBootConfig.enabledCardIds,
+          initialBootConfig.cardCount
+        )
+      : [];
+    return [
+      makeInitialSnapshot(
+        bootTraps,
+        undefined,
+        createInitialBossState(initialBootConfig.botId, initialBootConfig.playerColor)
+      ),
+    ];
+  });
   const [viewPly, setViewPly] = useState<number>(() =>
     restoredMatch ? restoredMatch.timeline.length - 1 : 0
   );
@@ -244,7 +271,6 @@ export default function App() {
   const [expandedBoss, setExpandedBoss] = useState<boolean>(false);
   const [activeAnimation, setActiveAnimation] = useState<TriggeredTileEvent | null>(null);
   const [activeKills, setActiveKills] = useState<PieceKillEvent[]>([]);
-  const [gmReactionId, setGmReactionId] = useState<string | null>(null);
   const [dealingState, setDealingState] = useState<DealingState>({
     active: false,
     batchTiles: [],
@@ -271,9 +297,13 @@ export default function App() {
   const [p2pStatus, setP2pStatus] = useState<P2PConnectionStatus>('idle');
   const [p2pMyColor, setP2pMyColor] = useState<Color>('w');
 
-  // Persist visual preferences & sync dark class
+  // Persist visual preferences & sync dark class + PWA theme-color
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.setAttribute('content', darkMode ? '#0E1116' : '#F4F5F7');
+    }
     soundEngine.enabled = soundOn;
     savePrefs({
       themeId: boardThemeId,
@@ -344,13 +374,15 @@ export default function App() {
   const material = useMemo(() => getMaterialSummary(viewedChess), [viewedChess]);
   const activeBot = useMemo(() => getBotById(config.botId), [config.botId]);
   const boardTheme = BOARD_THEMES[boardThemeId];
-  const isCardsLocked = gameState === 'PLAYING' && livePly > 0;
+  const isBossMatch = config.mode === 'bot' && isBossId(config.botId);
+  const isCardsLocked = isBossMatch || (gameState === 'PLAYING' && livePly > 0);
 
   // Accurate live evaluation for the viewed position (cached per FEN for instant move scrubbing)
   const evalCacheRef = useRef<Map<string, EvalResult>>(new Map());
   const [liveEval, setLiveEval] = useState<EvalResult>({ cp: 15, mateIn: null });
 
   useEffect(() => {
+    if (showSplash) return;
     const fenKey = viewedSnap.fen;
     const cached = evalCacheRef.current.get(fenKey);
     if (cached) {
@@ -371,7 +403,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [viewedSnap.fen]);
+  }, [showSplash, viewedSnap.fen]);
 
   // Chess clock countdown (ticks once the first move has been played)
   useEffect(() => {
@@ -601,13 +633,6 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [activeKills]);
 
-  // Auto-clear Game Master hazard reaction overlay
-  useEffect(() => {
-    if (!gmReactionId) return;
-    const t = window.setTimeout(() => setGmReactionId(null), 1150);
-    return () => window.clearTimeout(t);
-  }, [gmReactionId]);
-
   const clearDealTimers = useCallback(() => {
     for (const id of dealTimersRef.current) {
       window.clearTimeout(id);
@@ -746,14 +771,8 @@ export default function App() {
         clearSavedBotMatch();
       }
 
-      // Illusionist passive (Smoke & Mirrors): conceals all board tiles as hidden mysteries
-      const effectiveCfg: MatchConfig =
-        nextCfg.mode === 'bot' &&
-        nextCfg.botId === 'boss-illusionist' &&
-        nextCfg.cardsEnabled &&
-        nextCfg.cardVisibility !== 'hidden'
-          ? { ...nextCfg, cardVisibility: 'hidden' }
-          : nextCfg;
+      // Boss encounters always run in hidden Chaos mode with each Boss's curated tile loadout
+      const effectiveCfg = applyBossMatchConfig(nextCfg);
 
       const initialTraps = effectiveCfg.cardsEnabled
         ? generateBoardTraps(effectiveCfg.seed, effectiveCfg.enabledCardIds, effectiveCfg.cardCount)
@@ -775,7 +794,6 @@ export default function App() {
       setExpandedBoss(false);
       setActiveAnimation(null);
       setActiveKills([]);
-      setGmReactionId(null);
       setResignedBy(null);
       setTimedOutBy(null);
       setShowGameOverModal(false);
@@ -886,17 +904,6 @@ export default function App() {
         setExpandedEffect(false);
         setActiveAnimation(evt);
         setStats((prev) => applyTileTriggerToStats(prev));
-
-        // Brief Game Master hand reaction on dramatic unblocked Hazards
-        if (
-          !evt.wardBroken &&
-          !evt.fizzled &&
-          (evt.cardId === 'false_floor' ||
-            evt.cardId === 'shatter_hex' ||
-            evt.cardId === 'poison_curse')
-        ) {
-          setGmReactionId(evt.id);
-        }
       }
 
       if (res.next.bossEvent) {
@@ -1233,8 +1240,10 @@ export default function App() {
   }, [config.autoFlipLocal, setup, startMatch]);
 
   const handleCleanBoard = useCallback(() => {
+    const cleanBotId = isBossId(config.botId) ? 'novice-400' : config.botId;
     setSetup((prev) => ({
       ...prev,
+      botId: isBossId(prev.botId) ? 'novice-400' : prev.botId,
       playerColor: 'w',
       cardsEnabled: false,
       timeControl: 'untimed',
@@ -1242,6 +1251,7 @@ export default function App() {
     startMatch({
       ...config,
       mode: 'bot',
+      botId: cleanBotId,
       playerColor: 'w',
       cardsEnabled: false,
       timeControl: 'untimed',
@@ -1263,7 +1273,6 @@ export default function App() {
       setExpandedBoss(false);
       setActiveAnimation(null);
       setActiveKills([]);
-      setGmReactionId(null);
       setResignedBy(null);
       setTimedOutBy(null);
       setShowGameOverModal(false);
@@ -2220,11 +2229,13 @@ export default function App() {
             });
           }}
           title={
-            isCardsLocked
-              ? 'Tile Effects are locked until this game ends'
-              : config.cardsEnabled
-                ? 'Switch to Classic Chess'
-                : 'Enable Mystery Tile Effects'
+            isBossMatch
+              ? 'Boss encounters always play with their hidden Chaos tile preset'
+              : isCardsLocked
+                ? 'Tile Effects are locked until this game ends'
+                : config.cardsEnabled
+                  ? 'Switch to Classic Chess'
+                  : 'Enable Mystery Tile Effects'
           }
           className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
             isCardsLocked ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'
@@ -2255,7 +2266,9 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-dvh h-dvh flex flex-col bg-[#F4F5F7] dark:bg-[#0E1116] text-[#111418] dark:text-[#F1F5F9] transition-colors overflow-hidden">
+    <>
+      {splashPhase !== 'holding' && (
+        <div className="min-h-dvh h-dvh flex flex-col bg-[#F4F5F7] dark:bg-[#0E1116] text-[#111418] dark:text-[#F1F5F9] transition-colors overflow-hidden">
       {/* Strict 3-zone Top Bar Contract */}
       <header className="sticky top-0 z-30 shrink-0 border-b border-slate-200/80 dark:border-slate-800/80 bg-[#F4F5F7]/90 dark:bg-[#0E1116]/90 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-12 flex items-center justify-between gap-4 sm:gap-8">
@@ -2445,7 +2458,6 @@ export default function App() {
                     poisonedPieces={viewedSnap.poisonedPieces}
                     activeAnimation={isReviewingHistory ? null : activeAnimation}
                     activeKills={isReviewingHistory ? [] : activeKills}
-                    gmReactionId={isReviewingHistory ? null : gmReactionId}
                     dealingOverlay={
                       dealingState.active && !isReviewingHistory
                         ? {
@@ -2835,11 +2847,17 @@ export default function App() {
         />
       )}
 
-      {showSplash && (
-        <SplashScreen pieceStyle={pieceStyle} onComplete={handleSplashComplete} />
+      <OfflineIndicator />
+        </div>
       )}
 
-      <OfflineIndicator />
-    </div>
+      {showSplash && (
+        <SplashScreen
+          pieceStyle={pieceStyle}
+          onRevealApp={handleSplashRevealApp}
+          onComplete={handleSplashComplete}
+        />
+      )}
+    </>
   );
 }
