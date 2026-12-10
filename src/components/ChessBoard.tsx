@@ -43,6 +43,7 @@ interface DragGhost {
 interface ChessBoardProps {
   chess: Chess;
   orientation: Color;
+  rotated180?: boolean;
   theme: BoardTheme;
   pieceStyle: PieceStyleId;
   interactive: boolean;
@@ -85,6 +86,7 @@ function squareToPercentCenter(sq: Square, orientation: Color): { x: number; y: 
 export const ChessBoard: React.FC<ChessBoardProps> = ({
   chess,
   orientation,
+  rotated180 = false,
   theme,
   pieceStyle,
   interactive,
@@ -545,7 +547,12 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                       )}
                     </svg>
                     {!piece && cardVisibility === 'revealed' && (
-                      <TileArtwork id={trap.cardId} className="relative w-[62%] h-[62%] opacity-85" />
+                      <TileArtwork
+                        id={trap.cardId}
+                        className={`relative w-[62%] h-[62%] opacity-85 transition-transform duration-300 ${
+                          rotated180 ? 'rotate-180' : ''
+                        }`}
+                      />
                     )}
                   </span>
                 )}
@@ -701,7 +708,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                 {/* Piece */}
                 {piece && (
                   <div
-                    className={`relative z-10 w-[92%] h-[92%] pointer-events-none transition-transform duration-150 ${
+                    className={`relative z-10 w-[92%] h-[92%] pointer-events-none transition-transform duration-300 ${
+                      rotated180 ? 'rotate-180' : ''
+                    } ${
                       isSelected && !isBeingDragged ? 'scale-105 -translate-y-0.5' : ''
                     } ${isBeingDragged ? 'opacity-25 scale-90' : cloakedHere ? 'opacity-75' : ''}`}
                   >
@@ -753,7 +762,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             return (
               <div
                 key={kill.id}
-                className="absolute w-[12.5%] h-[12.5%] overflow-visible"
+                className={`absolute w-[12.5%] h-[12.5%] overflow-visible ${rotated180 ? 'rotate-180' : ''}`}
                 style={{
                   left: `${col * 12.5}%`,
                   top: `${row * 12.5}%`,
@@ -780,7 +789,9 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             top: `${dragGhost.yPct}%`,
           }}
         >
-          <ChessPiece type={dragGhost.piece} color={dragGhost.color} styleId={pieceStyle} />
+          <div className={`w-full h-full ${rotated180 ? 'rotate-180' : ''}`}>
+            <ChessPiece type={dragGhost.piece} color={dragGhost.color} styleId={pieceStyle} />
+          </div>
         </div>
       )}
 
@@ -844,7 +855,11 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
           aria-modal="true"
           aria-label="Choose pawn promotion piece"
         >
-          <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#151921] p-5 shadow-2xl animate-subtle-pop">
+          <div
+            className={`rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#151921] p-5 shadow-2xl animate-subtle-pop ${
+              rotated180 ? 'rotate-180' : ''
+            }`}
+          >
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400 text-center mb-3">
               Promote pawn to
             </p>

@@ -200,17 +200,44 @@ describe('Multiplayer synchronization (Link Duel & WebRTC P2P)', () => {
       const tampered = replayDuelTokens(['e2e4', 'e7e5', 'e1e5'], cfg, DETERMINISTIC_OPTS);
       expect(tampered.valid).toBe(false);
     });
+
+    it('extracts Link Duel payloads from full URLs, chat messages, and raw tokens', () => {
+      const payload: LinkDuelPayload = {
+        v: 1,
+        moves: ['e2e4'],
+        seed: 'MSG99',
+        cards: true,
+        vis: 'hidden',
+        deck: ['aegis_ward'],
+        count: 4,
+        hostColor: 'w',
+      };
+      const url = encodeDuelLink(payload, 'https://chaoschess.app/');
+      const rawToken = url.split('#duel=')[1];
+      const chatBubble = `Move 1 played (e4). Tap to reply:\n${url}\nLet me know!`;
+
+      expect(decodeDuelFromHash(url)).toEqual(payload);
+      expect(decodeDuelFromHash(chatBubble)).toEqual(payload);
+      expect(decodeDuelFromHash(rawToken)).toEqual(payload);
+    });
   });
 
   describe('WebRTC P2P signaling, message validation & Host/Guest convergence', () => {
-    it('encodes and decodes SDP offer/answer strings losslessly and rejects invalid codes', () => {
+    it('encodes and decodes SDP offer/answer strings even with line breaks or chat wrappers and validates offer vs answer', () => {
       const desc: RTCSessionDescriptionInit = {
         type: 'offer',
         sdp: 'v=0\r\no=- 999 2 IN IP4 127.0.0.1\r\na=ice-ufrag:test+1/2\r\n',
       };
       const encoded = encodeSignal(desc);
       expect(encoded).not.toMatch(/[+/=]/);
-      expect(decodeSignal(`  ${encoded}  `)).toEqual(desc);
+      expect(decodeSignal(`  ${encoded}  `, 'offer')).toEqual(desc);
+
+      // Wrapped across SMS/iMessage lines with zero-width characters & chat prefix
+      const wrapped = `Here is my code:\n${encoded.slice(0, 20)}\n ${encoded.slice(20, 45)}\u200B\r\n${encoded.slice(45)}`;
+      expect(decodeSignal(wrapped, 'offer')).toEqual(desc);
+
+      // Mismatched type gives a clear error
+      expect(() => decodeSignal(encoded, 'answer')).toThrow(/Invite code, not a Reply code/i);
       expect(() => decodeSignal('not-valid-json')).toThrow();
     });
 

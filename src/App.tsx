@@ -9,6 +9,7 @@ import {
   ChevronsLeft,
   ChevronsRight,
   ChevronUp,
+  ClipboardPaste,
   Copy,
   Crown,
   EyeOff,
@@ -80,7 +81,12 @@ import {
   deleteGameHistoryEntry,
   loadGameHistory,
 } from './utils/history';
-import { decodeDuelFromHash, encodeDuelLink } from './utils/linkDuel';
+import {
+  decodeDuelFromHash,
+  encodeDuelLink,
+  getStoredLinkSeat,
+  saveStoredLinkSeat,
+} from './utils/linkDuel';
 import { soundEngine } from './utils/sound';
 import {
   applyMatchResultToStats,
@@ -298,10 +304,13 @@ export default function App() {
   const [linkCopied, setLinkCopied] = useState(false);
   const [pgnCopied, setPgnCopied] = useState(false);
 
-  // Serverless WebRTC P2P
+  // Link Duel local seat ownership & Serverless WebRTC P2P
+  const [linkMyColor, setLinkMyColor] = useState<Color>('w');
   const p2pRef = useRef<ServerlessP2PClient | null>(null);
   const [p2pStatus, setP2pStatus] = useState<P2PConnectionStatus>('idle');
   const [p2pMyColor, setP2pMyColor] = useState<Color>('w');
+  const [p2pOfferCode, setP2pOfferCode] = useState('');
+  const [p2pGeneratedAnswer, setP2pGeneratedAnswer] = useState('');
 
   // Persist visual preferences & sync dark class + PWA theme-color
   useEffect(() => {
@@ -909,48 +918,103 @@ export default function App() {
     [clearDealTimers, config, gameState, isArchivedReview, livePly, setup]
   );
 
-  // Load incoming #duel=... hash on initial boot and build complete scrubbable timeline
+  // Load a Link Duel from a URL hash, pasted URL, or chat message and lock this device to its seat
+  const loadDuelFromString = useCallback(
+    (rawInput: string): { ok: boolean; error?: string } => {
+      const payload = decodeDuelFromHash(rawInput);
+      if (!payload) {
+        return {
+          ok: false,
+          error: 'No valid Link Duel code found. Copy the full link or message from your friend.',
+        };
+      }
+
+      const matchCfg: MatchConfig = {
+        mode: 'link',
+        botId: config.botId,
+        playerColor: payload.hostColor,
+        autoFlipLocal: false,
+        cardsEnabled: payload.cards,
+        cardVisibility: payload.vis,
+        enabledCardIds: payload.deck.length > 0 ? payload.deck : [...ALL_TILE_EFFECT_IDS],
+        cardCount: payload.count || 4,
+        midMatchDrops: Boolean(payload.drops),
+        timeControl: 'untimed',
+        seed: payload.seed,
+      };
+
+      const { valid, timeline: builtTimeline, isGameOver } = replayDuelTokens(
+        payload.moves,
+        matchCfg,
+        { pickKillStyle: pickRandomKillStyle }
+      );
+
+      if (!valid) {
+        const errMsg = 'Incoming duel link failed move-legality verification and was rejected.';
+        setStatusHint(errMsg);
+        return { ok: false, error: errMsg };
+      }
+
+      const latest = builtTimeline[builtTimeline.length - 1];
+      const verifiedChess = new Chess(latest.fen);
+      const turnToPlay = verifiedChess.turn();
+      const storedSeat = getStoredLinkSeat(payload.seed);
+      const mySeat: Color = storedSeat ?? turnToPlay;
+      saveStoredLinkSeat(payload.seed, mySeat);
+
+      setLinkMyColor(mySeat);
+      setConfig(matchCfg);
+      setTimeline(builtTimeline);
+      setViewPly(builtTimeline.length - 1);
+      setOrientation(mySeat);
+      setClocks(null);
+      setTimedOutBy(null);
+      setResignedBy(null);
+      setActiveReveal(null);
+      setActiveAnimation(null);
+      setActiveKills([]);
+      setActiveBossEvent(null);
+      setGameState(isGameOver ? 'GAME_OVER' : 'PLAYING');
+      setShowGameOverModal(isGameOver);
+      setActiveTab('play');
+      setShowIntro(false);
+
+      const canonicalUrl = encodeDuelLink(payload);
+      if (window.location.href !== canonicalUrl) {
+        window.history.replaceState(null, '', canonicalUrl);
+      }
+
+      if (isGameOver) {
+        setStatusHint('Link Duel finished.');
+      } else if (turnToPlay === mySeat) {
+        setStatusHint(
+          `Your turn (${mySeat === 'w' ? 'White' : 'Black'}). Make your move, then tap Send.`
+        );
+      } else {
+        setStatusHint(
+          `Waiting for ${turnToPlay === 'w' ? 'White' : 'Black'}’s reply. Tap Paste when they send their move back.`
+        );
+      }
+      return { ok: true };
+    },
+    [config.botId]
+  );
+
+  // Load incoming #duel=... hash on initial boot AND whenever the URL hash changes while open
+  const loadDuelRef = useRef(loadDuelFromString);
+  loadDuelRef.current = loadDuelFromString;
+
   useEffect(() => {
-    const payload = decodeDuelFromHash(window.location.hash);
-    if (!payload) return;
-
-    const matchCfg: MatchConfig = {
-      mode: 'link',
-      botId: config.botId,
-      playerColor: payload.hostColor,
-      autoFlipLocal: false,
-      cardsEnabled: payload.cards,
-      cardVisibility: payload.vis,
-      enabledCardIds: payload.deck.length > 0 ? payload.deck : [...ALL_TILE_EFFECT_IDS],
-      cardCount: payload.count || 4,
-      midMatchDrops: Boolean(payload.drops),
-      timeControl: 'untimed',
-      seed: payload.seed,
-    };
-
-    const { valid, timeline: builtTimeline, isGameOver } = replayDuelTokens(
-      payload.moves,
-      matchCfg,
-      { pickKillStyle: pickRandomKillStyle }
-    );
-
-    if (!valid) {
-      setStatusHint('Incoming duel link failed move-legality verification and was rejected.');
-      return;
+    if (window.location.hash.includes('duel=')) {
+      loadDuelRef.current(window.location.hash);
     }
-
-    const latest = builtTimeline[builtTimeline.length - 1];
-    const verifiedChess = new Chess(latest.fen);
-    setConfig(matchCfg);
-    setTimeline(builtTimeline);
-    setViewPly(builtTimeline.length - 1);
-    setOrientation(verifiedChess.turn());
-    setGameState(isGameOver ? 'GAME_OVER' : 'PLAYING');
-    setShowGameOverModal(isGameOver);
-    setStatusHint(
-      `Link Duel verified (${latest.moves.length} ${latest.moves.length === 1 ? 'move' : 'moves'}). ${verifiedChess.turn() === 'w' ? 'White' : 'Black'} to move.`
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const onHashChange = () => {
+      if (window.location.hash.includes('duel=')) {
+        loadDuelRef.current(window.location.hash);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
   // Commit a move from user, bot, or P2P peer
@@ -960,6 +1024,7 @@ export default function App() {
 
       const currentLive = timeline[timeline.length - 1];
       const moverColor = new Chess(currentLive.fen).turn();
+      if (config.mode === 'link' && moverColor !== linkMyColor) return false;
       const res = applyMoveToState(currentLive, from, to, promotion, config);
       if (!res.ok || !res.next) return false;
 
@@ -1021,9 +1086,6 @@ export default function App() {
       if (res.next.isGameOver) {
         setGameState('GAME_OVER');
         setShowGameOverModal(true);
-      } else if (config.mode === 'local' && config.autoFlipLocal) {
-        const nextTurn = new Chess(res.next.fen).turn();
-        setOrientation(nextTurn);
       }
 
       if (config.mode === 'p2p' && !isRemote) {
@@ -1043,11 +1105,19 @@ export default function App() {
           hostColor: config.playerColor,
         });
         window.history.replaceState(null, '', nextUrl);
+        if (!res.next.isGameOver) {
+          const nextTurn = new Chess(res.next.fen).turn();
+          if (nextTurn !== linkMyColor) {
+            setStatusHint('Move ready — tap Send to share your turn with your opponent.');
+          } else {
+            setStatusHint('Bonus turn! Make your second move, then tap Send.');
+          }
+        }
       }
 
       return true;
     },
-    [applyMoveToState, config, gameState, runDealingChoreography, timeline]
+    [applyMoveToState, config, gameState, linkMyColor, runDealingChoreography, timeline]
   );
 
   // Keep latest P2P message handler bound
@@ -1056,6 +1126,8 @@ export default function App() {
     if (msg.type === 'init') {
       const guestColor: Color = msg.hostColor === 'w' ? 'b' : 'w';
       setP2pMyColor(guestColor);
+      setP2pOfferCode('');
+      setP2pGeneratedAnswer('');
       startMatch({
         mode: 'p2p',
         botId: config.botId,
@@ -1066,7 +1138,7 @@ export default function App() {
         enabledCardIds: msg.enabledCardIds,
         cardCount: msg.cardCount,
         midMatchDrops: Boolean(msg.midMatchDrops),
-        timeControl: 'untimed',
+        timeControl: msg.timeControl ?? 'untimed',
         seed: msg.seed,
       });
       setStatusHint('Connected live via P2P. Match ready.');
@@ -1105,6 +1177,8 @@ export default function App() {
     if (p2pStatus === 'connected' && pendingHostInitRef.current) {
       const hostCfg = pendingHostInitRef.current;
       pendingHostInitRef.current = null;
+      setP2pOfferCode('');
+      setP2pGeneratedAnswer('');
       p2pRef.current?.send({
         type: 'init',
         hostColor: hostCfg.playerColor,
@@ -1114,6 +1188,7 @@ export default function App() {
         enabledCardIds: hostCfg.enabledCardIds,
         cardCount: hostCfg.cardCount,
         midMatchDrops: hostCfg.midMatchDrops,
+        timeControl: hostCfg.timeControl,
       });
       startMatch(hostCfg);
       setStatusHint('Connected live. Match ready.');
@@ -1242,6 +1317,7 @@ export default function App() {
     }
     if (config.mode === 'bot') return currentTurn === config.playerColor;
     if (config.mode === 'p2p') return p2pStatus === 'connected' && currentTurn === p2pMyColor;
+    if (config.mode === 'link') return currentTurn === linkMyColor;
     return true;
   }, [
     botThinking,
@@ -1251,6 +1327,7 @@ export default function App() {
     dealingState.active,
     gameState,
     isReviewingHistory,
+    linkMyColor,
     p2pMyColor,
     p2pStatus,
   ]);
@@ -1262,7 +1339,9 @@ export default function App() {
         ? config.playerColor
         : config.mode === 'p2p'
           ? p2pMyColor
-          : currentTurn;
+          : config.mode === 'link'
+            ? linkMyColor
+            : currentTurn;
     setResignedBy(resigningColor);
     setGameState('GAME_OVER');
     setShowGameOverModal(true);
@@ -1420,6 +1499,21 @@ export default function App() {
     }
   };
 
+  const handlePasteLinkDuelFromBoard = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      const res = loadDuelFromString(text);
+      if (!res.ok) {
+        setStatusHint(
+          res.error ?? 'Copy your friend’s move link first, or paste it in the Two-Player tab.'
+        );
+      }
+    } catch {
+      setActiveTab('multiplayer');
+      setStatusHint('Paste your friend’s Link Duel URL in the Link Duel box.');
+    }
+  };
+
   const gameOverSummary = useMemo(() => {
     if (timedOutBy) {
       const winner = timedOutBy === 'w' ? 'Black' : 'White';
@@ -1500,11 +1594,10 @@ export default function App() {
         : { name: 'Opponent', sub: 'Live Match', shortSub: 'Live' };
     }
     if (config.mode === 'link') {
-      return {
-        name: side === 'w' ? 'White' : 'Black',
-        sub: 'Link Duel',
-        shortSub: 'Link',
-      };
+      const sideLabel = side === 'w' ? 'White' : 'Black';
+      return side === linkMyColor
+        ? { name: 'You', sub: sideLabel, shortSub: sideLabel }
+        : { name: 'Opponent', sub: sideLabel, shortSub: sideLabel };
     }
     return {
       name: side === 'w' ? 'Player 1 (White)' : 'Player 2 (Black)',
@@ -1512,6 +1605,9 @@ export default function App() {
       shortSub: 'Local',
     };
   };
+
+  const isTabletopSpin = config.mode === 'local' && config.autoFlipLocal;
+  const boardRotated180 = isTabletopSpin && currentTurn !== orientation;
 
   const remainingTrapsCount = viewedSnap.traps.filter((t) => !t.triggered).length;
 
@@ -1523,7 +1619,8 @@ export default function App() {
     const isBotSide = config.mode === 'bot' && side !== config.playerColor;
     const isHumanYou =
       (config.mode === 'bot' && side === config.playerColor) ||
-      (config.mode === 'p2p' && side === p2pMyColor);
+      (config.mode === 'p2p' && side === p2pMyColor) ||
+      (config.mode === 'link' && side === linkMyColor);
     const sideMs = clocks ? clocks[side] : null;
     const lowClock = sideMs !== null && sideMs <= 30_000;
     const critClock = sideMs !== null && sideMs <= 10_000;
@@ -2269,20 +2366,32 @@ export default function App() {
           )}
 
           {config.mode === 'link' && (
-            <button
-              type="button"
-              onClick={handleShareLinkDuel}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#0F766E] text-xs font-medium text-white hover:bg-[#0D655E] cursor-pointer whitespace-nowrap shrink-0"
-            >
-              {linkCopied ? (
-                <Check className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <Share2 className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span className="hidden @[315px]:inline">
-                {linkCopied ? 'Copied' : 'Send'}
-              </span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={handleShareLinkDuel}
+                title="Send your move link"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#0F766E] text-xs font-medium text-white hover:bg-[#0D655E] cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {linkCopied ? (
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Share2 className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="hidden @[315px]:inline">
+                  {linkCopied ? 'Copied' : 'Send'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={handlePasteLinkDuelFromBoard}
+                title="Paste opponent’s move link (keeps you in the app)"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <ClipboardPaste className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden @[340px]:inline">Paste</span>
+              </button>
+            </>
           )}
         </div>
 
@@ -2425,10 +2534,13 @@ export default function App() {
             cardsEnabled={config.cardsEnabled}
             timeControl={config.timeControl}
             p2pStatus={p2pStatus}
+            p2pOfferCode={p2pOfferCode}
+            p2pGeneratedAnswer={p2pGeneratedAnswer}
             onStartLocalMatch={(autoFlipLocal, withCards, timeControl: TimeControlId) => {
               startMatch({
                 ...config,
                 mode: 'local',
+                playerColor: 'w',
                 autoFlipLocal,
                 cardsEnabled: withCards,
                 cardVisibility: setup.cardVisibility,
@@ -2440,6 +2552,9 @@ export default function App() {
               });
             }}
             onStartLinkDuel={(hostColor, withCards) => {
+              const seed = generateSeed();
+              saveStoredLinkSeat(seed, hostColor);
+              setLinkMyColor(hostColor);
               startMatch({
                 ...config,
                 mode: 'link',
@@ -2450,12 +2565,17 @@ export default function App() {
                 cardCount: setup.cardCount,
                 midMatchDrops: setup.midMatchDrops,
                 timeControl: 'untimed',
-                seed: generateSeed(),
+                seed,
               });
+              if (hostColor === 'b') {
+                setStatusHint('You are Black — tap Send to invite White to play the opening move.');
+              }
             }}
+            onOpenDuelLink={loadDuelFromString}
             onCreateP2PHost={async (hostColor, withCards, timeControl: TimeControlId) => {
               const client = ensureP2PClient();
               setP2pMyColor(hostColor);
+              setP2pGeneratedAnswer('');
               pendingHostInitRef.current = {
                 ...config,
                 mode: 'p2p',
@@ -2468,7 +2588,9 @@ export default function App() {
                 timeControl,
                 seed: generateSeed(),
               };
-              return client.createHostOffer();
+              const offer = await client.createHostOffer();
+              setP2pOfferCode(offer);
+              return offer;
             }}
             onAcceptP2PAnswer={async (answerCode) => {
               const client = ensureP2PClient();
@@ -2476,7 +2598,10 @@ export default function App() {
             }}
             onJoinP2POffer={async (offerCode) => {
               const client = ensureP2PClient();
-              return client.joinWithOffer(offerCode);
+              setP2pOfferCode('');
+              const answer = await client.joinWithOffer(offerCode);
+              setP2pGeneratedAnswer(answer);
+              return answer;
             }}
           />
         )}
@@ -2511,8 +2636,10 @@ export default function App() {
                     : 'max-w-[min(100%,720px,calc(100cqh-108px))]'
               }`}
             >
-              {/* Portrait-only Top Opponent Strip */}
-              <div className="wide:hidden">{renderPlayerStrip(topColor)}</div>
+              {/* Portrait-only Top Opponent Strip (rotates 180° in Tabletop Pass & Play so across-table player reads right-side-up) */}
+              <div className={`wide:hidden transition-transform duration-300 ${isTabletopSpin ? 'rotate-180' : ''}`}>
+                {renderPlayerStrip(topColor)}
+              </div>
 
               {/* Board Frame: [EvalBar] + [ChessBoard] (+ [Portrait Utility Rail]) */}
               <div className="relative flex items-stretch rounded-xl shadow-lg ring-1 ring-slate-900/10 dark:ring-white/10 bg-white dark:bg-[#151921]">
@@ -2524,6 +2651,7 @@ export default function App() {
                   <ChessBoard
                     chess={viewedChess}
                     orientation={orientation}
+                    rotated180={boardRotated180}
                     theme={boardTheme}
                     pieceStyle={pieceStyle}
                     interactive={canInteract}

@@ -13,6 +13,9 @@ export interface LinkDuelPayload {
   hostColor: Color;
 }
 
+const LINK_SEATS_STORAGE_KEY = 'chaos_chess_link_seats_v1';
+const MAX_STORED_SEATS = 50;
+
 function toBase64Url(input: string): string {
   const bytes = new TextEncoder().encode(input);
   let bin = '';
@@ -43,11 +46,38 @@ export function encodeDuelLink(payload: LinkDuelPayload, baseUrl?: string): stri
   return `${resolvedBase}#duel=${token}`;
 }
 
-export function decodeDuelFromHash(hash: string): LinkDuelPayload | null {
-  if (!hash || !hash.includes('duel=')) return null;
+/**
+ * Decodes a Link Duel payload from a URL hash, a full URL, a pasted chat message
+ * containing `#duel=...`, or a raw base64url duel token.
+ */
+export function decodeDuelFromHash(input: string): LinkDuelPayload | null {
+  if (!input || typeof input !== 'string') return null;
+
+  const cleaned = input.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  if (!cleaned) return null;
+
+  let rawToken: string | null = null;
+
+  const duelIdx = cleaned.indexOf('duel=');
+  if (duelIdx !== -1) {
+    // Grab the base64url token immediately following duel= (stopping at &, whitespace, or punctuation)
+    const after = cleaned.slice(duelIdx + 5);
+    const match = after.match(/^([A-Za-z0-9_-]+)/);
+    if (match) {
+      rawToken = match[1];
+    }
+  } else {
+    // Allow pasting a raw base64url token directly (whitespace stripped)
+    const compact = cleaned.replace(/\s+/g, '');
+    if (/^[A-Za-z0-9_-]{16,}$/.test(compact)) {
+      rawToken = compact;
+    }
+  }
+
+  if (!rawToken) return null;
+
   try {
-    const raw = hash.split('duel=')[1].split('&')[0];
-    const parsed = JSON.parse(fromBase64Url(raw)) as LinkDuelPayload;
+    const parsed = JSON.parse(fromBase64Url(rawToken)) as LinkDuelPayload;
     if (
       parsed.v !== 1 ||
       !Array.isArray(parsed.moves) ||
@@ -59,6 +89,44 @@ export function decodeDuelFromHash(hash: string): LinkDuelPayload | null {
     return parsed;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Remembers which color belongs to this device for a given Link Duel seed so
+ * neither player can accidentally move for their opponent.
+ */
+export function getStoredLinkSeat(seed: string): Color | null {
+  if (typeof window === 'undefined' || !seed) return null;
+  try {
+    const raw = window.localStorage.getItem(LINK_SEATS_STORAGE_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, unknown>;
+    const val = map?.[seed];
+    return val === 'w' || val === 'b' ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveStoredLinkSeat(seed: string, color: Color): void {
+  if (typeof window === 'undefined' || !seed) return;
+  try {
+    const raw = window.localStorage.getItem(LINK_SEATS_STORAGE_KEY);
+    const existing: Record<string, Color> = raw ? (JSON.parse(raw) as Record<string, Color>) : {};
+    existing[seed] = color;
+    const keys = Object.keys(existing);
+    if (keys.length > MAX_STORED_SEATS) {
+      const trimmed: Record<string, Color> = {};
+      for (const k of keys.slice(keys.length - MAX_STORED_SEATS)) {
+        trimmed[k] = existing[k];
+      }
+      window.localStorage.setItem(LINK_SEATS_STORAGE_KEY, JSON.stringify(trimmed));
+    } else {
+      window.localStorage.setItem(LINK_SEATS_STORAGE_KEY, JSON.stringify(existing));
+    }
+  } catch {
+    // Ignore storage quota / private-mode restrictions
   }
 }
 

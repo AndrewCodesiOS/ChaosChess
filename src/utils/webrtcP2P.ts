@@ -1,5 +1,5 @@
 import type { Color, PieceSymbol, Square } from 'chess.js';
-import type { CardVisibility, TrapCardId } from '../types/chess';
+import type { CardVisibility, TimeControlId, TrapCardId } from '../types/chess';
 
 export type P2PMessage =
   | {
@@ -11,6 +11,7 @@ export type P2PMessage =
       enabledCardIds: TrapCardId[];
       cardCount: number;
       midMatchDrops?: boolean;
+      timeControl?: TimeControlId;
     }
   | {
       type: 'move';
@@ -27,12 +28,20 @@ export type P2PMessage =
       seed: string;
     };
 
-export type P2PConnectionStatus = 'idle' | 'creating_offer' | 'awaiting_answer' | 'joining' | 'connected' | 'disconnected';
+export type P2PConnectionStatus =
+  | 'idle'
+  | 'creating_offer'
+  | 'awaiting_answer'
+  | 'joining'
+  | 'connecting'
+  | 'connected'
+  | 'disconnected';
 
 const ICE_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
   ],
 };
 
@@ -74,24 +83,91 @@ export function isValidP2PMessage(raw: unknown): raw is P2PMessage {
   return false;
 }
 
-export function encodeSignal(desc: RTCSessionDescriptionInit): string {
-  return btoa(JSON.stringify({ t: desc.type, s: desc.sdp }))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-}
-
-export function decodeSignal(code: string): RTCSessionDescriptionInit {
-  const cleaned = code.trim().replace(/-/g, '+').replace(/_/g, '/');
-  const pad = cleaned.length % 4 === 0 ? '' : '='.repeat(4 - (cleaned.length % 4));
-  const parsed = JSON.parse(atob(cleaned + pad)) as { t: RTCSdpType; s: string };
-  if (!parsed.t || !parsed.s) {
-    throw new Error('Invalid invite code format');
+function encodeBase64UrlUtf8(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
   }
-  return { type: parsed.t, sdp: parsed.s };
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function waitForIceComplete(pc: RTCPeerConnection, timeoutMs = 4000): Promise<void> {
+function decodeBase64UrlUtf8(b64: string): string {
+  const norm = b64.replace(/-/g, '+').replace(/_/g, '/');
+  const pad = norm.length % 4 === 0 ? '' : '='.repeat(4 - (norm.length % 4));
+  const bin = atob(norm + pad);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+export function encodeSignal(desc: RTCSessionDescriptionInit): string {
+  return encodeBase64UrlUtf8(JSON.stringify({ t: desc.type, s: desc.sdp }));
+}
+
+function tryParseSignalToken(rawToken: string): RTCSessionDescriptionInit | null {
+  const compact = rawToken
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/^CC-(?:INV|REP)-/i, '')
+    .replace(/\s+/g, '');
+  if (!compact || !/^[A-Za-z0-9+/_=-]+$/.test(compact)) return null;
+  try {
+    const parsed = JSON.parse(decodeBase64UrlUtf8(compact)) as {
+      t?: RTCSdpType;
+      s?: string;
+    };
+    if ((parsed.t === 'offer' || parsed.t === 'answer') && typeof parsed.s === 'string' && parsed.s.length > 0) {
+      return { type: parsed.t, sdp: parsed.s };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function decodeSignal(
+  code: string,
+  expectedType?: 'offer' | 'answer'
+): RTCSessionDescriptionInit {
+  const sanitized = (code ?? '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  if (!sanitized) {
+    throw new Error('Paste the full code first.');
+  }
+
+  // 1. Direct decode (handles wrapped newlines/spaces inside a copied code block)
+  let decoded = tryParseSignalToken(sanitized);
+
+  // 2. Fallback: extract a base64 JSON token (`eyJ...`) from surrounding chat text
+  if (!decoded) {
+    const jsonTokenMatch = sanitized.match(/eyJ[A-Za-z0-9+/_=\s-]+/);
+    if (jsonTokenMatch) {
+      decoded = tryParseSignalToken(jsonTokenMatch[0]);
+    }
+  }
+
+  if (!decoded) {
+    throw new Error(
+      'Code looks incomplete or corrupted. Make sure you copied the entire code from start to finish.'
+    );
+  }
+
+  if (expectedType && decoded.type !== expectedType) {
+    if (expectedType === 'answer') {
+      throw new Error(
+        'That is an Invite code, not a Reply code. Paste the Reply code your friend sent back.'
+      );
+    }
+    throw new Error(
+      'That is a Reply code, not an Invite code. Paste the Invite code from the Host.'
+    );
+  }
+
+  return decoded;
+}
+
+function waitForIceComplete(pc: RTCPeerConnection, timeoutMs = 5000): Promise<void> {
   if (pc.iceGatheringState === 'complete') return Promise.resolve();
   return new Promise((resolve) => {
     const timer = globalThis.setTimeout(() => {
@@ -147,16 +223,25 @@ export class ServerlessP2PClient {
     };
   }
 
-  public async createHostOffer(): Promise<string> {
-    this.close();
-    this.onStatusCb?.('creating_offer');
-    const pc = new RTCPeerConnection(ICE_CONFIG);
-    this.pc = pc;
+  private attachConnectionListeners(pc: RTCPeerConnection): void {
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
         this.onStatusCb?.('disconnected');
       }
     };
+    pc.oniceconnectionstatechange = () => {
+      if (pc.iceConnectionState === 'failed') {
+        this.onStatusCb?.('disconnected');
+      }
+    };
+  }
+
+  public async createHostOffer(): Promise<string> {
+    this.close();
+    this.onStatusCb?.('creating_offer');
+    const pc = new RTCPeerConnection(ICE_CONFIG);
+    this.pc = pc;
+    this.attachConnectionListeners(pc);
 
     const channel = pc.createDataChannel('gambit-chess', { ordered: true });
     this.setupDataChannel(channel);
@@ -166,17 +251,35 @@ export class ServerlessP2PClient {
     await waitForIceComplete(pc);
 
     this.onStatusCb?.('awaiting_answer');
-    if (!pc.localDescription) throw new Error('Failed to generate offer');
+    if (!pc.localDescription) throw new Error('Failed to generate invite code.');
     return encodeSignal(pc.localDescription);
   }
 
   public async acceptGuestAnswer(answerCode: string): Promise<void> {
-    if (!this.pc) throw new Error('No active host session');
-    const answer = decodeSignal(answerCode);
-    await this.pc.setRemoteDescription(new RTCSessionDescription(answer));
+    if (!this.pc) {
+      throw new Error(
+        'Your host session was reset (the page may have reloaded). Tap "Create Invite Code" to start a fresh invite.'
+      );
+    }
+    if (this.pc.signalingState && this.pc.signalingState !== 'have-local-offer') {
+      throw new Error(
+        'This invite is no longer waiting for a reply. Tap "Create Invite Code" to start a new match.'
+      );
+    }
+    const answer = decodeSignal(answerCode, 'answer');
+    this.onStatusCb?.('connecting');
+    try {
+      await this.pc.setRemoteDescription(new RTCSessionDescription(answer));
+    } catch {
+      this.onStatusCb?.('awaiting_answer');
+      throw new Error(
+        'That Reply code matches a different or older Invite code. Send your latest Invite code and ask your friend to generate a fresh Reply.'
+      );
+    }
   }
 
   public async joinWithOffer(offerCode: string): Promise<string> {
+    const offer = decodeSignal(offerCode, 'offer');
     this.close();
     this.onStatusCb?.('joining');
     const pc = new RTCPeerConnection(ICE_CONFIG);
@@ -184,19 +287,22 @@ export class ServerlessP2PClient {
     pc.ondatachannel = (event) => {
       this.setupDataChannel(event.channel);
     };
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
-        this.onStatusCb?.('disconnected');
-      }
-    };
+    this.attachConnectionListeners(pc);
 
-    const offer = decodeSignal(offerCode);
-    await pc.setRemoteDescription(new RTCSessionDescription(offer));
+    try {
+      await pc.setRemoteDescription(new RTCSessionDescription(offer));
+    } catch {
+      this.close();
+      this.onStatusCb?.('idle');
+      throw new Error('Could not read that Invite code. Ask the Host to copy the full code again.');
+    }
+
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
     await waitForIceComplete(pc);
 
-    if (!pc.localDescription) throw new Error('Failed to generate answer');
+    this.onStatusCb?.('connecting');
+    if (!pc.localDescription) throw new Error('Failed to generate reply code.');
     return encodeSignal(pc.localDescription);
   }
 
