@@ -31,7 +31,7 @@ const storageBucket = (
   import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'chaos-chess-33fe5.firebasestorage.app'
 ).trim();
 const measurementId = (import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || 'G-B4KNBHTYNB').trim();
-const firestoreDatabaseId = (import.meta.env.VITE_FIREBASE_DATABASE_ID || '(default)');
+const firestoreDatabaseId = (import.meta.env.VITE_FIREBASE_DATABASE_ID || '(default)').trim();
 
 export const isFirebaseConfigured = Boolean(apiKey && appId && projectId);
 
