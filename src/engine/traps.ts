@@ -328,7 +328,7 @@ export function isSquareBlockedByBarrier(
 }
 
 /**
- * Unified legal move calculator for Chaos Chess (used by Board UI, Move Executor, and Bot AI).
+ * Unified legal move calculator for Chessaos (used by Board UI, Move Executor, and Bot AI).
  * - Adds Queen-style sliding moves for a Chosen One empowered piece (check-safe)
  * - Enforces Stasis Snare, Line Barrier, and Shadow Cloak with automatic check-escape fallback
  */

@@ -42,7 +42,7 @@ export function encodeDuelLink(payload: LinkDuelPayload, baseUrl?: string): stri
     baseUrl ??
     (typeof window !== 'undefined'
       ? `${window.location.origin}${window.location.pathname}`
-      : 'https://chaoschess.local/');
+      : 'https://chessaos.local/');
   return `${resolvedBase}#duel=${token}`;
 }
 

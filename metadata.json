@@ -1,6 +1,6 @@
 {
-  "name": "Gambit",
-  "description": "Minimalist chess PWA with ELO-calibrated bots, serverless two-player duels, and optional square-triggered trap and power-up cards.",
+  "name": "Chessaos",
+  "description": "Tactical chess PWA with ELO-calibrated bots, live two-player rooms, and 12 mystery Tile Effects.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

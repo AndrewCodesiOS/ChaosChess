@@ -62,11 +62,11 @@ class MockPeerConnection {
   }
 
   public async createOffer(): Promise<RTCSessionDescriptionInit> {
-    return { type: 'offer', sdp: 'v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=ChaosChessOffer\r\n' };
+    return { type: 'offer', sdp: 'v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=ChessaosOffer\r\n' };
   }
 
   public async createAnswer(): Promise<RTCSessionDescriptionInit> {
-    return { type: 'answer', sdp: 'v=0\r\no=- 3 4 IN IP4 127.0.0.1\r\ns=ChaosChessAnswer\r\n' };
+    return { type: 'answer', sdp: 'v=0\r\no=- 3 4 IN IP4 127.0.0.1\r\ns=ChessaosAnswer\r\n' };
   }
 
   public async setLocalDescription(desc: RTCSessionDescriptionInit): Promise<void> {
@@ -146,7 +146,7 @@ describe('Multiplayer synchronization (Link Duel & WebRTC P2P)', () => {
         hostColor: cfg.playerColor,
       };
 
-      const url = encodeDuelLink(payload, 'https://chaoschess.app/');
+      const url = encodeDuelLink(payload, 'https://chessaos.app/');
       expect(url).toContain('#duel=');
 
       const hash = url.slice(url.indexOf('#'));
@@ -179,7 +179,7 @@ describe('Multiplayer synchronization (Link Duel & WebRTC P2P)', () => {
           count: 4,
           hostColor: 'w',
         },
-        'https://chaoschess.app/'
+        'https://chessaos.app/'
       );
       expect(decodeDuelFromHash(badVersionUrl.slice(badVersionUrl.indexOf('#')))).toBeNull();
 
@@ -212,7 +212,7 @@ describe('Multiplayer synchronization (Link Duel & WebRTC P2P)', () => {
         count: 4,
         hostColor: 'w',
       };
-      const url = encodeDuelLink(payload, 'https://chaoschess.app/');
+      const url = encodeDuelLink(payload, 'https://chessaos.app/');
       const rawToken = url.split('#duel=')[1];
       const chatBubble = `Move 1 played (e4). Tap to reply:\n${url}\nLet me know!`;
 

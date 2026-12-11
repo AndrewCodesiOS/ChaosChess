@@ -16,7 +16,7 @@ export class ErrorBoundary extends React.Component<
 
   static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
     const raw = error instanceof Error ? error.message : String(error);
-    let friendly = 'Something went wrong while loading Chaos Chess.';
+    let friendly = 'Something went wrong while loading Chessaos.';
     if (raw.toLowerCase().includes('quota exceeded')) {
       friendly = 'Daily cloud match quota reached. Offline play is still available, and cloud quota resets at midnight Pacific.';
     } else if (raw.includes('"operationType"')) {

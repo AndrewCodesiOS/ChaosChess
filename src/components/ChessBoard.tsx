@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { Chess, Color, PieceSymbol, Square } from 'chess.js';
 import { EyeOff, Heart, Lock } from 'lucide-react';
 import type {
@@ -16,6 +16,11 @@ import type {
   TriggeredTileEvent,
   WardShield,
 } from '../types/chess';
+import {
+  getPremoveTargets,
+  isPremovePromotion,
+  type QueuedPremove,
+} from '../engine/premove';
 import { getChaosLegalMoves, isSquareBlockedByBarrier, TILE_EFFECTS } from '../engine/traps';
 import { ChessPiece } from './ChessPiece';
 import { GameMasterDealerOverlay } from './GameMasterHand';
@@ -30,6 +35,7 @@ interface PendingPromotion {
   from: Square;
   to: Square;
   color: Color;
+  isPremove?: boolean;
 }
 
 interface DragGhost {
@@ -70,6 +76,12 @@ interface ChessBoardProps {
   } | null;
   onAttemptMove: (from: Square, to: Square, promotion?: PieceSymbol) => boolean;
   onStatusHint?: (msg: string) => void;
+  canPremove?: boolean;
+  premoveColor?: Color | null;
+  queuedPremove?: QueuedPremove | null;
+  onSetPremove?: (premove: QueuedPremove) => void;
+  onClearPremove?: () => void;
+  isCheckmate?: boolean;
 }
 
 function squareToPercentCenter(sq: Square, orientation: Color): { x: number; y: number } {
@@ -107,6 +119,12 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   dealingOverlay = null,
   onAttemptMove,
   onStatusHint,
+  canPremove = false,
+  premoveColor = null,
+  queuedPremove = null,
+  onSetPremove,
+  onClearPremove,
+  isCheckmate = false,
 }) => {
   const boardRef = useRef<HTMLDivElement | null>(null);
   const pointerStateRef = useRef<{
@@ -149,6 +167,25 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     poisonMap.set(p.square, p);
   }
 
+  const isPremoveMode = !interactive && canPremove && Boolean(premoveColor);
+
+  // Clear local selection/promotion state whenever board leaves both interactive & premove modes
+  useEffect(() => {
+    if (!interactive && !isPremoveMode) {
+      setSelectedSquare(null);
+      setPendingPromotion(null);
+      setDragGhost(null);
+      pointerStateRef.current = null;
+    }
+  }, [interactive, isPremoveMode]);
+
+  // Clear stale premove promotion picker if it becomes our turn
+  useEffect(() => {
+    if (interactive && pendingPromotion?.isPremove) {
+      setPendingPromotion(null);
+    }
+  }, [interactive, pendingPromotion]);
+
   const allLegalMoves = interactive
     ? getChaosLegalMoves(chess, { stasisLock, lineBarrier, shadowCloak, chosenOne, wards })
     : [];
@@ -160,6 +197,13 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       const arr = legalTargets.get(m.to) ?? [];
       arr.push(m);
       legalTargets.set(m.to, arr);
+    }
+  }
+
+  const premoveTargetSet = new Set<Square>();
+  if (selectedSquare && isPremoveMode && premoveColor) {
+    for (const sq of getPremoveTargets(chess, selectedSquare, premoveColor, chosenOne)) {
+      premoveTargetSet.add(sq);
     }
   }
 
@@ -212,22 +256,90 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     return ok;
   };
 
+  const queueOrPromptPremove = (from: Square, to: Square): boolean => {
+    if (!isPremoveMode || !premoveColor) return false;
+    const targets = getPremoveTargets(chess, from, premoveColor, chosenOne);
+    if (!targets.includes(to)) {
+      setSelectedSquare(null);
+      onClearPremove?.();
+      return false;
+    }
+    if (isPremovePromotion(chess, from, to, premoveColor)) {
+      setPendingPromotion({ from, to, color: premoveColor, isPremove: true });
+      setSelectedSquare(null);
+      return true;
+    }
+    onSetPremove?.({ from, to });
+    setSelectedSquare(null);
+    return true;
+  };
+
   /**
    * Unified Pointer Events for crisp instant tap-to-move (including 1-square moves!)
    * AND smooth touch/mouse drag-to-move without HTML5 drag hijacking quick taps.
    */
   const handleBoardPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Right-click cancels a queued pre-move (just like chess.com)
+    if (e.pointerType === 'mouse' && e.button === 2) {
+      if (queuedPremove || selectedSquare) {
+        e.preventDefault();
+        setSelectedSquare(null);
+        onClearPremove?.();
+      }
+      return;
+    }
     if (e.pointerType === 'mouse' && e.button !== 0) return;
 
     if (isReviewingHistory) {
       onStatusHint?.('Viewing past move — click Latest or press the right arrow to resume playing.');
       return;
     }
-    if (!interactive || pendingPromotion) return;
+    if ((!interactive && !isPremoveMode) || pendingPromotion) return;
 
     const sq = squareFromClientPoint(e.clientX, e.clientY);
     if (!sq) return;
 
+    // --- Pre-move interaction while waiting for opponent's turn ---
+    if (isPremoveMode && premoveColor) {
+      // 1. Tapping a valid premove destination executes queuing immediately
+      if (selectedSquare && premoveTargetSet.has(sq)) {
+        e.preventDefault();
+        queueOrPromptPremove(selectedSquare, sq);
+        return;
+      }
+
+      // 2. Tapping one of our own pieces selects it and arms drag-to-premove
+      const piece = chess.get(sq);
+      if (piece && piece.color === premoveColor) {
+        e.preventDefault();
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore pointer capture fallback
+        }
+        pointerStateRef.current = {
+          pointerId: e.pointerId,
+          fromSq: sq,
+          piece: piece.type,
+          color: piece.color,
+          startX: e.clientX,
+          startY: e.clientY,
+          wasAlreadySelected: selectedSquare === sq,
+          moved: false,
+        };
+        setSelectedSquare(sq);
+        return;
+      }
+
+      // 3. Clicking any other square cancels selection & clears any queued premove
+      setSelectedSquare(null);
+      if (queuedPremove) {
+        onClearPremove?.();
+      }
+      return;
+    }
+
+    // --- Active turn interaction ---
     // 1. If a piece is already selected and user taps ANY legal target (including 1 square away),
     // execute immediately on pointerDown so even tiny finger movements never swallow the tap!
     if (selectedSquare && legalTargets.has(sq)) {
@@ -328,11 +440,18 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     if (st.moved) {
       const dropSq = squareFromClientPoint(e.clientX, e.clientY);
       if (dropSq && dropSq !== st.fromSq) {
-        executeOrPromptPromotion(st.fromSq, dropSq);
+        if (isPremoveMode) {
+          queueOrPromptPremove(st.fromSq, dropSq);
+        } else {
+          executeOrPromptPromotion(st.fromSq, dropSq);
+        }
       }
     } else if (st.wasAlreadySelected) {
-      // Tapping an already-selected piece cleanly deselects it
+      // Tapping an already-selected piece cleanly deselects it (and cancels if it was the premove origin)
       setSelectedSquare(null);
+      if (isPremoveMode && queuedPremove?.from === st.fromSq) {
+        onClearPremove?.();
+      }
     }
   };
 
@@ -347,7 +466,25 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
   const handleSquareKeyDown = (e: React.KeyboardEvent, sq: Square) => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
     e.preventDefault();
-    if (isReviewingHistory || !interactive || pendingPromotion) return;
+    if (isReviewingHistory || (!interactive && !isPremoveMode) || pendingPromotion) return;
+    if (isPremoveMode && premoveColor) {
+      if (selectedSquare && premoveTargetSet.has(sq)) {
+        queueOrPromptPremove(selectedSquare, sq);
+        return;
+      }
+      if (selectedSquare === sq) {
+        setSelectedSquare(null);
+        return;
+      }
+      const piece = chess.get(sq);
+      if (piece && piece.color === premoveColor) {
+        setSelectedSquare(sq);
+      } else {
+        setSelectedSquare(null);
+        onClearPremove?.();
+      }
+      return;
+    }
     if (selectedSquare && legalTargets.has(sq)) {
       executeOrPromptPromotion(selectedSquare, sq);
       return;
@@ -366,7 +503,15 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
 
   const handlePromotionPick = (promo: PieceSymbol) => {
     if (!pendingPromotion) return;
-    onAttemptMove(pendingPromotion.from, pendingPromotion.to, promo);
+    if (pendingPromotion.isPremove) {
+      onSetPremove?.({
+        from: pendingPromotion.from,
+        to: pendingPromotion.to,
+        promotion: promo,
+      });
+    } else {
+      onAttemptMove(pendingPromotion.from, pendingPromotion.to, promo);
+    }
     setPendingPromotion(null);
   };
 
@@ -414,6 +559,27 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
     };
   })();
 
+  // Compute queued pre-move arrow geometry
+  const premoveArrowGeo = (() => {
+    if (!queuedPremove) return null;
+    const start = squareToPercentCenter(queuedPremove.from, orientation);
+    const end = squareToPercentCenter(queuedPremove.to, orientation);
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) return null;
+    const startTrim = 2.6;
+    const endTrim = 3.2;
+    const ux = dx / len;
+    const uy = dy / len;
+    return {
+      x1: start.x + ux * startTrim,
+      y1: start.y + uy * startTrim,
+      x2: end.x - ux * endTrim,
+      y2: end.y - uy * endTrim,
+    };
+  })();
+
   return (
     <div
       ref={boardRef}
@@ -421,6 +587,13 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
       onPointerMove={handleBoardPointerMove}
       onPointerUp={handleBoardPointerUp}
       onPointerCancel={handleBoardPointerCancel}
+      onContextMenu={(e) => {
+        if (queuedPremove || isPremoveMode) {
+          e.preventDefault();
+          setSelectedSquare(null);
+          onClearPremove?.();
+        }
+      }}
       className={`relative w-full aspect-square select-none touch-none overflow-hidden transition-all ${
         isReviewingHistory
           ? 'ring-2 ring-inset ring-amber-500/80 dark:ring-amber-400/75'
@@ -437,12 +610,16 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             const isSelected = selectedSquare === sq;
             const isLastFrom = lastMove?.from === sq;
             const isLastTo = lastMove?.to === sq;
+            const isPremoveFrom = queuedPremove?.from === sq;
+            const isPremoveTo = queuedPremove?.to === sq;
             const targetMoves = legalTargets.get(sq);
             const isLegalTarget = Boolean(targetMoves && targetMoves.length > 0);
+            const isPremoveTarget = isPremoveMode && premoveTargetSet.has(sq);
             const isChosenTarget = Boolean(
               targetMoves && targetMoves.every((m) => m.isChosenOneMove)
             );
             const isKingInCheck = inCheck && piece?.type === 'k' && piece.color === turn;
+            const isMatedKing = isCheckmate && isKingInCheck;
             const trap = trapMap.get(sq);
             const wardColor = wardSet.get(sq);
             const poisonHere = poisonMap.get(sq);
@@ -467,7 +644,7 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                 key={sq}
                 type="button"
                 onKeyDown={(e) => handleSquareKeyDown(e, sq)}
-                aria-label={`Square ${sq}${piece ? `, ${piece.color === 'w' ? 'White' : 'Black'} ${piece.type}` : ''}${trap ? ', Tactical square' : ''}${poisonHere ? `, Poisoned (${poisonHere.turnsRemaining} turns left)` : ''}`}
+                aria-label={`Square ${sq}${piece ? `, ${piece.color === 'w' ? 'White' : 'Black'} ${piece.type}` : ''}${trap ? ', Tactical square' : ''}${poisonHere ? `, Poisoned (${poisonHere.turnsRemaining} turns left)` : ''}${isPremoveFrom || isPremoveTo ? ', Pre-move queued' : ''}`}
                 className="relative flex items-center justify-center w-full h-full p-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-teal-500 transition-colors duration-150 cursor-pointer"
                 style={{ backgroundColor: bg }}
               >
@@ -476,23 +653,51 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                   <span className="absolute inset-0 pointer-events-none ring-2 ring-inset ring-amber-400/75 dark:ring-amber-300/70" />
                 )}
 
+                {/* Queued Pre-move chess.com crimson highlight */}
+                {(isPremoveFrom || isPremoveTo) && (
+                  <span
+                    className={`absolute inset-0 pointer-events-none ${
+                      isPremoveTo
+                        ? 'bg-rose-500/40 ring-2 ring-inset ring-rose-500/85'
+                        : 'bg-rose-500/30 ring-2 ring-inset ring-rose-400/70'
+                    }`}
+                  />
+                )}
+
                 {/* Selection tint */}
                 {isSelected && (
                   <span
                     className="absolute inset-0 pointer-events-none"
-                    style={{ backgroundColor: theme.selected }}
+                    style={{
+                      backgroundColor: isPremoveMode
+                        ? 'rgba(244, 63, 94, 0.34)'
+                        : theme.selected,
+                    }}
                   />
                 )}
 
-                {/* Check highlight */}
+                {/* Check / Checkmate highlight */}
                 {isKingInCheck && (
                   <span
-                    className="absolute inset-0 pointer-events-none"
+                    className={`absolute inset-0 pointer-events-none ${
+                      isMatedKing ? 'ring-2 ring-inset ring-red-500 animate-pulse' : ''
+                    }`}
                     style={{
-                      background:
-                        'radial-gradient(circle, rgba(220,38,38,0.68) 0%, rgba(220,38,38,0.22) 68%, transparent 100%)',
+                      background: isMatedKing
+                        ? 'radial-gradient(circle, rgba(220,38,38,0.88) 0%, rgba(220,38,38,0.42) 68%, rgba(185,28,28,0.18) 100%)'
+                        : 'radial-gradient(circle, rgba(220,38,38,0.68) 0%, rgba(220,38,38,0.22) 68%, transparent 100%)',
                     }}
                   />
+                )}
+                {isMatedKing && (
+                  <span
+                    aria-hidden="true"
+                    className={`absolute top-0.5 right-0.5 z-20 w-4 h-4 rounded-full bg-red-600 text-white font-mono text-[10px] font-bold flex items-center justify-center shadow-md pointer-events-none ${
+                      rotated180 ? 'rotate-180' : ''
+                    }`}
+                  >
+                    #
+                  </span>
                 )}
 
                 {/* Mystery / Revealed Tile Effect marker (SVG so dashed square & diamond stay crisp at every viewport size) */}
@@ -578,6 +783,14 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
                           : 'border-slate-900/35'
                     }`}
                   />
+                )}
+
+                {/* Pre-move pseudo-legal target indicator (subtle rose tint so it's distinct from live moves) */}
+                {isPremoveTarget && !piece && (
+                  <span className="relative z-10 w-[24%] h-[24%] rounded-full bg-rose-500/55 pointer-events-none" />
+                )}
+                {isPremoveTarget && piece && (
+                  <span className="absolute inset-[7%] rounded-full border-[3.5px] border-rose-500/60 border-dashed pointer-events-none z-10" />
                 )}
 
                 {/* Extra Life Shield ring (centered under piece) */}
@@ -832,6 +1045,39 @@ export const ChessBoard: React.FC<ChessBoardProps> = ({
             strokeWidth="1.55"
             strokeLinecap="round"
             markerEnd="url(#last-move-arrowhead)"
+          />
+        </svg>
+      )}
+
+      {/* Queued Pre-Move Dashed Crimson Arrow Overlay */}
+      {premoveArrowGeo && (
+        <svg
+          viewBox="0 0 100 100"
+          className="absolute inset-0 w-full h-full pointer-events-none z-20"
+          aria-hidden="true"
+        >
+          <defs>
+            <marker
+              id="premove-arrowhead"
+              markerWidth="4.2"
+              markerHeight="4.2"
+              refX="2.8"
+              refY="2.1"
+              orient="auto"
+            >
+              <polygon points="0 0, 4.2 2.1, 0 4.2" fill="rgba(244, 63, 94, 0.85)" />
+            </marker>
+          </defs>
+          <line
+            x1={premoveArrowGeo.x1}
+            y1={premoveArrowGeo.y1}
+            x2={premoveArrowGeo.x2}
+            y2={premoveArrowGeo.y2}
+            stroke="rgba(244, 63, 94, 0.78)"
+            strokeWidth="1.65"
+            strokeDasharray="2.8 1.8"
+            strokeLinecap="round"
+            markerEnd="url(#premove-arrowhead)"
           />
         </svg>
       )}

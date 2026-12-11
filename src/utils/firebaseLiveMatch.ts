@@ -69,6 +69,7 @@ export interface LiveMatchDoc {
   lastMoveUci: string;
   resignedBy: '' | Color;
   winner: '' | Color | 'draw';
+  drawOfferBy?: '' | Color;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -84,10 +85,15 @@ export interface LiveMoveDoc {
   createdAt?: Timestamp;
 }
 
+export type LiveRematchStatus = 'pending' | 'accepted' | 'declined';
+
 export interface LiveRematchDoc {
-  nextRoomCode: string;
+  status: LiveRematchStatus;
   requestedByUid: string;
+  respondedByUid: string;
+  nextRoomCode: string;
   createdAt?: Timestamp;
+  updatedAt?: Timestamp;
 }
 
 export function generateRoomCode(): string {
@@ -243,6 +249,7 @@ export async function createLiveRoom(params: CreateRoomParams): Promise<{
       lastMoveUci: '',
       resignedBy: '',
       winner: '',
+      drawOfferBy: '',
     };
 
     try {
@@ -396,6 +403,7 @@ export async function commitLiveMove(params: {
     lastMoveUci,
     status,
     winner,
+    drawOfferBy: '',
     updatedAt: serverTimestamp(),
   });
 
@@ -421,6 +429,7 @@ export async function resignLiveMatch(
       status: 'finished',
       resignedBy: resigningColor,
       winner: resigningColor === 'w' ? 'b' : 'w',
+      drawOfferBy: '',
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -442,6 +451,60 @@ export async function flagLiveMatchTimeout(
     await updateDoc(ref, {
       status: 'finished',
       winner: flaggedColor === 'w' ? 'b' : 'w',
+      drawOfferBy: '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    if (isQuotaExceededError(err)) {
+      throw new Error('Daily Firebase quota exceeded. Quota resets at midnight Pacific.');
+    }
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function offerLiveDraw(roomCode: string, offeringColor: Color): Promise<void> {
+  const firestore = requireDb();
+  const path = `liveMatches/${roomCode}`;
+  const ref = doc(firestore, 'liveMatches', roomCode);
+  try {
+    await updateDoc(ref, {
+      drawOfferBy: offeringColor,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    if (isQuotaExceededError(err)) {
+      throw new Error('Daily Firebase quota exceeded. Quota resets at midnight Pacific.');
+    }
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function clearLiveDrawOffer(roomCode: string): Promise<void> {
+  const firestore = requireDb();
+  const path = `liveMatches/${roomCode}`;
+  const ref = doc(firestore, 'liveMatches', roomCode);
+  try {
+    await updateDoc(ref, {
+      drawOfferBy: '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    if (isQuotaExceededError(err)) {
+      throw new Error('Daily Firebase quota exceeded. Quota resets at midnight Pacific.');
+    }
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function acceptLiveDraw(roomCode: string): Promise<void> {
+  const firestore = requireDb();
+  const path = `liveMatches/${roomCode}`;
+  const ref = doc(firestore, 'liveMatches', roomCode);
+  try {
+    await updateDoc(ref, {
+      status: 'finished',
+      winner: 'draw',
+      drawOfferBy: '',
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -467,7 +530,80 @@ export async function cancelWaitingRoom(roomCode: string): Promise<void> {
   }
 }
 
-export async function createLiveRematch(params: {
+export async function requestLiveRematch(params: {
+  prevRoomCode: string;
+  user: User;
+}): Promise<{ existingOfferByOpponent: boolean }> {
+  const firestore = requireDb();
+  const path = `liveMatches/${params.prevRoomCode}/rematches/next`;
+  const rematchRef = doc(firestore, 'liveMatches', params.prevRoomCode, 'rematches', 'next');
+
+  try {
+    const existingSnap = await getDoc(rematchRef);
+    if (existingSnap.exists()) {
+      const existing = existingSnap.data() as LiveRematchDoc;
+      if (existing.status === 'pending' && existing.requestedByUid !== params.user.uid) {
+        return { existingOfferByOpponent: true };
+      }
+      return { existingOfferByOpponent: false };
+    }
+  } catch {
+    // proceed to create
+  }
+
+  try {
+    await setDoc(rematchRef, {
+      status: 'pending',
+      requestedByUid: params.user.uid,
+      respondedByUid: '',
+      nextRoomCode: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return { existingOfferByOpponent: false };
+  } catch (err) {
+    if (isQuotaExceededError(err)) {
+      throw new Error('Daily Firebase quota exceeded. Quota resets at midnight Pacific.');
+    }
+    // Simultaneous click race: check if opponent just created a pending offer
+    try {
+      const raceSnap = await getDoc(rematchRef);
+      if (raceSnap.exists()) {
+        const raceData = raceSnap.data() as LiveRematchDoc;
+        if (raceData.status === 'pending' && raceData.requestedByUid !== params.user.uid) {
+          return { existingOfferByOpponent: true };
+        }
+      }
+    } catch {
+      // fall through
+    }
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function declineLiveRematch(params: {
+  prevRoomCode: string;
+  user: User;
+}): Promise<void> {
+  const firestore = requireDb();
+  const path = `liveMatches/${params.prevRoomCode}/rematches/next`;
+  const rematchRef = doc(firestore, 'liveMatches', params.prevRoomCode, 'rematches', 'next');
+
+  try {
+    await updateDoc(rematchRef, {
+      status: 'declined',
+      respondedByUid: params.user.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    if (isQuotaExceededError(err)) {
+      throw new Error('Daily Firebase quota exceeded. Quota resets at midnight Pacific.');
+    }
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function acceptLiveRematch(params: {
   prevRoomCode: string;
   prevMatch: LiveMatchDoc;
   user: User;
@@ -518,6 +654,7 @@ export async function createLiveRematch(params: {
       lastMoveUci: '',
       resignedBy: '',
       winner: '',
+      drawOfferBy: '',
     };
 
     const rematchRef = doc(firestore, 'liveMatches', params.prevRoomCode, 'rematches', 'next');
@@ -527,10 +664,11 @@ export async function createLiveRematch(params: {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    batch.set(rematchRef, {
+    batch.update(rematchRef, {
+      status: 'accepted',
+      respondedByUid: params.user.uid,
       nextRoomCode,
-      requestedByUid: params.user.uid,
-      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
 
     try {

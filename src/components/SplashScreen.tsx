@@ -76,7 +76,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
   return (
     <div
       role="status"
-      aria-label="Loading Chaos Chess"
+      aria-label="Loading Chessaos"
       onClick={handleSkip}
       className={`fixed inset-0 z-50 h-dvh w-screen overflow-hidden flex flex-col items-center justify-center bg-[#F4F5F7] dark:bg-[#0E1116] text-slate-900 dark:text-slate-50 px-6 select-none touch-none cursor-pointer transition-opacity duration-300 ease-out [transform:translate3d(0,0,0)] will-change-[opacity] ${
         fadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
@@ -112,7 +112,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
 
         {/* Wordmark */}
         <h1 className="mt-6 font-display text-3xl sm:text-4xl font-semibold tracking-tight text-slate-900 dark:text-slate-50">
-          Chaos Chess
+          Chessaos
         </h1>
 
         {/* Quiet Unboxed Tagline */}

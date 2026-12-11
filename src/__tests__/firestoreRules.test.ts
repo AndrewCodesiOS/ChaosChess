@@ -30,7 +30,7 @@ describe('Firebase Live Match room code & blueprint invariants', () => {
     expect(normalizeRoomCode('k7m2q9')).toBe('K7M2Q9');
     expect(normalizeRoomCode('k7m-2q9')).toBe('K7M2Q9');
     expect(normalizeRoomCode('https://example.app/#room=k7m2q9')).toBe('K7M2Q9');
-    expect(normalizeRoomCode('Join my Chaos Chess room K7M2Q9 now!')).toBe('K7M2Q9');
+    expect(normalizeRoomCode('Join my Chessaos room K7M2Q9 now!')).toBe('K7M2Q9');
     expect(normalizeRoomCode('invalid')).toBeNull();
     expect(normalizeRoomCode('000000')).toBeNull();
     expect(extractRoomCodeFromHash('#room=k7m2q9')).toBe('K7M2Q9');
@@ -50,17 +50,24 @@ describe('Firebase Live Match room code & blueprint invariants', () => {
 
     // Pillar 4 & 5: Action-based affectedKeys allowlists + bounded card IDs
     expect(rulesSource).toContain("affectedKeys().hasOnly(['guestUid', 'guestName', 'status', 'updatedAt'])");
-    expect(rulesSource).toContain("affectedKeys().hasOnly(['ply', 'turn', 'lastMoveUci', 'status', 'winner', 'updatedAt'])");
-    expect(rulesSource).toContain("affectedKeys().hasOnly(['status', 'resignedBy', 'winner', 'updatedAt'])");
+    expect(rulesSource).toContain("affectedKeys().hasOnly(['ply', 'turn', 'lastMoveUci', 'status', 'winner', 'drawOfferBy', 'updatedAt'])");
+    expect(rulesSource).toContain("affectedKeys().hasOnly(['status', 'resignedBy', 'winner', 'drawOfferBy', 'updatedAt'])");
+    expect(rulesSource).toContain("affectedKeys().hasOnly(['drawOfferBy', 'updatedAt'])");
+    expect(rulesSource).toContain("affectedKeys().hasOnly(['status', 'winner', 'drawOfferBy', 'updatedAt'])");
+    expect(rulesSource).toContain('!isPlayerSeatForColor(existing(), existing().drawOfferBy)');
     expect(rulesSource).toContain('ids.size() <= 12');
 
     // Pillar 6: Verified Google email or explicit Anonymous Guest provider
     expect(rulesSource).toContain("request.auth.token.firebase.sign_in_provider == 'anonymous'");
     expect(rulesSource).toContain('request.auth.token.email_verified == true');
 
-    // Pillar 7: Atomicity guarantee on moves & rematches
+    // Pillar 7: Atomicity guarantee on moves & two-player rematch handshake
     expect(rulesSource).toContain('existsAfter(/databases/$(database)/documents/liveMatches/$(roomCode)/moves/$(string(incoming().ply)))');
     expect(rulesSource).toContain('existsAfter(/databases/$(database)/documents/liveMatches/$(incoming().nextRoomCode))');
+    expect(rulesSource).toContain("existing().status == 'pending'");
+    expect(rulesSource).toContain('request.auth.uid != existing().requestedByUid');
+    expect(rulesSource).toContain("affectedKeys().hasOnly(['status', 'respondedByUid', 'nextRoomCode', 'updatedAt'])");
+    expect(rulesSource).toContain("affectedKeys().hasOnly(['status', 'respondedByUid', 'updatedAt'])");
 
     // Pillar 8: No room scraping (list denied on liveMatches) + Terminal state locking
     expect(rulesSource).toContain('allow list: if false;');

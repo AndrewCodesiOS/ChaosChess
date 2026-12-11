@@ -132,8 +132,8 @@ export const MultiplayerView: React.FC<MultiplayerViewProps> = ({
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
         await navigator.share({
-          title: `Chaos Chess — Room ${roomCode}`,
-          text: `Join my Chaos Chess live match with code ${roomCode}`,
+          title: `Chessaos — Room ${roomCode}`,
+          text: `Join my Chessaos live match with code ${roomCode}`,
           url,
         });
         return;

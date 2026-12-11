@@ -46,6 +46,10 @@ service cloud.firestore {
       return c is string && (c == 'w' || c == 'b');
     }
 
+    function hasPendingDrawOffer(matchData) {
+      return ('drawOfferBy' in matchData) && (matchData.drawOfferBy == 'w' || matchData.drawOfferBy == 'b');
+    }
+
     function isValidCardIdsList(ids) {
       return ids is list
         && ids.size() <= 12
@@ -109,6 +113,7 @@ service cloud.firestore {
           'lastMoveUci',
           'resignedBy',
           'winner',
+          'drawOfferBy',
           'createdAt',
           'updatedAt'
         ])
@@ -132,6 +137,7 @@ service cloud.firestore {
         && data.lastMoveUci is string && data.lastMoveUci.size() <= 5 && (data.lastMoveUci == '' || data.lastMoveUci.matches('^[a-h][1-8][a-h][1-8][qrbn]?$'))
         && data.resignedBy is string && (data.resignedBy == '' || data.resignedBy == 'w' || data.resignedBy == 'b')
         && data.winner is string && (data.winner == '' || data.winner == 'w' || data.winner == 'b' || data.winner == 'draw')
+        && (!('drawOfferBy' in data) || (data.drawOfferBy is string && data.drawOfferBy.size() <= 1 && (data.drawOfferBy == '' || data.drawOfferBy == 'w' || data.drawOfferBy == 'b')))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -171,13 +177,34 @@ service cloud.firestore {
     }
 
     function isValidLiveRematch(data) {
-      return data.keys().hasAll(['nextRoomCode', 'requestedByUid', 'createdAt'])
-        && data.keys().hasOnly(['nextRoomCode', 'requestedByUid', 'createdAt'])
-        && isValidRoomCode(data.nextRoomCode)
+      return data.keys().hasAll([
+          'status',
+          'requestedByUid',
+          'respondedByUid',
+          'nextRoomCode',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'status',
+          'requestedByUid',
+          'respondedByUid',
+          'nextRoomCode',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.status is string
+        && data.status.size() >= 7 && data.status.size() <= 8
+        && (data.status == 'pending' || data.status == 'accepted' || data.status == 'declined')
         && isValidId(data.requestedByUid)
-        && data.requestedByUid == request.auth.uid
+        && data.respondedByUid is string
+        && data.respondedByUid.size() <= 128
+        && (data.respondedByUid == '' || isValidId(data.respondedByUid))
+        && data.nextRoomCode is string
+        && data.nextRoomCode.size() <= 6
+        && (data.nextRoomCode == '' || isValidRoomCode(data.nextRoomCode))
         && data.createdAt is timestamp
-        && data.createdAt == request.time;
+        && data.updatedAt is timestamp;
     }
 
     function isPlayerSeatForColor(matchData, color) {
@@ -231,6 +258,7 @@ service cloud.firestore {
         && incoming().lastMoveUci == ''
         && incoming().resignedBy == ''
         && incoming().winner == ''
+        && (!('drawOfferBy' in incoming()) || incoming().drawOfferBy == '')
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
@@ -273,11 +301,12 @@ service cloud.firestore {
             && isPlayerSeatForColor(existing(), existing().turn)
             && incoming().ply == existing().ply + 1
             && incoming().lastMoveUci != ''
+            && (!('drawOfferBy' in incoming()) || incoming().drawOfferBy == '')
             && (
               (incoming().status == 'active' && incoming().winner == '')
               || (incoming().status == 'finished' && incoming().winner != '')
             )
-            && incoming().diff(existing()).affectedKeys().hasOnly(['ply', 'turn', 'lastMoveUci', 'status', 'winner', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ply', 'turn', 'lastMoveUci', 'status', 'winner', 'drawOfferBy', 'updatedAt'])
             && existsAfter(/databases/$(database)/documents/liveMatches/$(roomCode)/moves/$(string(incoming().ply)))
             && getAfterMove(roomCode, incoming().ply).byUid == request.auth.uid
             && getAfterMove(roomCode, incoming().ply).ply == incoming().ply
@@ -299,7 +328,8 @@ service cloud.firestore {
             && isValidColor(incoming().resignedBy)
             && isPlayerSeatForColor(existing(), incoming().resignedBy)
             && incoming().winner == (incoming().resignedBy == 'w' ? 'b' : 'w')
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resignedBy', 'winner', 'updatedAt'])
+            && (!('drawOfferBy' in incoming()) || incoming().drawOfferBy == '')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resignedBy', 'winner', 'drawOfferBy', 'updatedAt'])
           )
           ||
           // Action 4: Active-turn player flags on time in a timed match (active -> finished)
@@ -311,7 +341,8 @@ service cloud.firestore {
             && isPlayerSeatForColor(existing(), existing().turn)
             && incoming().status == 'finished'
             && incoming().winner == (existing().turn == 'w' ? 'b' : 'w')
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'winner', 'updatedAt'])
+            && (!('drawOfferBy' in incoming()) || incoming().drawOfferBy == '')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'winner', 'drawOfferBy', 'updatedAt'])
           )
           ||
           // Action 5: Host cancels their own waiting room before anyone joins (waiting -> finished)
@@ -321,6 +352,46 @@ service cloud.firestore {
             && existing().hostUid == request.auth.uid
             && incoming().status == 'finished'
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          ||
+          // Action 6: Seated participant sends a draw offer during an active match
+          (
+            existing().status == 'active'
+            && existing().guestUid != ''
+            && incoming().guestUid == existing().guestUid
+            && isMatchParticipantDoc(existing())
+            && !hasPendingDrawOffer(existing())
+            && ('drawOfferBy' in incoming())
+            && isValidColor(incoming().drawOfferBy)
+            && isPlayerSeatForColor(existing(), incoming().drawOfferBy)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['drawOfferBy', 'updatedAt'])
+          )
+          ||
+          // Action 7: Seated participant declines or withdraws a pending draw offer
+          (
+            existing().status == 'active'
+            && existing().guestUid != ''
+            && incoming().guestUid == existing().guestUid
+            && isMatchParticipantDoc(existing())
+            && hasPendingDrawOffer(existing())
+            && ('drawOfferBy' in incoming())
+            && incoming().drawOfferBy == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly(['drawOfferBy', 'updatedAt'])
+          )
+          ||
+          // Action 8: Opposing seated participant accepts a pending draw offer (active -> finished draw)
+          (
+            existing().status == 'active'
+            && existing().guestUid != ''
+            && incoming().guestUid == existing().guestUid
+            && isMatchParticipantDoc(existing())
+            && hasPendingDrawOffer(existing())
+            && !isPlayerSeatForColor(existing(), existing().drawOfferBy)
+            && incoming().status == 'finished'
+            && incoming().winner == 'draw'
+            && ('drawOfferBy' in incoming())
+            && incoming().drawOfferBy == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'winner', 'drawOfferBy', 'updatedAt'])
           )
         );
 
@@ -371,19 +442,55 @@ service cloud.firestore {
 
         allow list: if false;
 
+        // First seated participant requests a rematch (pending)
         allow create: if isAuthorizedPlayer()
           && isValidRoomCode(roomCode)
           && rematchId == 'next'
           && isValidLiveRematch(incoming())
+          && incoming().status == 'pending'
+          && incoming().requestedByUid == request.auth.uid
+          && incoming().respondedByUid == ''
+          && incoming().nextRoomCode == ''
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && matchExists(roomCode)
+          && getMatch(roomCode).status == 'finished'
+          && getMatch(roomCode).guestUid != ''
+          && isMatchParticipantDoc(getMatch(roomCode));
+
+        // Opposing seated participant accepts (atomically creating nextRoomCode) or declines
+        allow update: if isAuthorizedPlayer()
+          && isValidRoomCode(roomCode)
+          && rematchId == 'next'
+          && isValidLiveRematch(incoming())
+          && existing().status == 'pending'
+          && incoming().requestedByUid == existing().requestedByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && request.auth.uid != existing().requestedByUid
+          && incoming().respondedByUid == request.auth.uid
           && matchExists(roomCode)
           && getMatch(roomCode).status == 'finished'
           && getMatch(roomCode).guestUid != ''
           && isMatchParticipantDoc(getMatch(roomCode))
-          && incoming().nextRoomCode != roomCode
-          && existsAfter(/databases/$(database)/documents/liveMatches/$(incoming().nextRoomCode))
-          && getAfter(/databases/$(database)/documents/liveMatches/$(incoming().nextRoomCode)).data.hostUid == request.auth.uid;
+          && (
+            (
+              incoming().status == 'accepted'
+              && isValidRoomCode(incoming().nextRoomCode)
+              && incoming().nextRoomCode != roomCode
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'respondedByUid', 'nextRoomCode', 'updatedAt'])
+              && existsAfter(/databases/$(database)/documents/liveMatches/$(incoming().nextRoomCode))
+              && getAfter(/databases/$(database)/documents/liveMatches/$(incoming().nextRoomCode)).data.hostUid == request.auth.uid
+            )
+            ||
+            (
+              incoming().status == 'declined'
+              && incoming().nextRoomCode == ''
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'respondedByUid', 'updatedAt'])
+            )
+          );
 
-        allow update, delete: if false;
+        allow delete: if false;
       }
     }
   }

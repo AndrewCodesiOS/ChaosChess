@@ -2,7 +2,7 @@
   "entities": {
     "LiveMatch": {
       "title": "LiveMatch",
-      "description": "A real-time two-player Chaos Chess match addressed by a 6-character room code. Contains no PII (only non-email display labels and UIDs).",
+      "description": "A real-time two-player Chessaos match addressed by a 6-character room code. Contains no PII (only non-email display labels and UIDs).",
       "type": "object",
       "properties": {
         "roomCode": {
@@ -107,6 +107,11 @@
           "enum": ["", "w", "b", "draw"],
           "description": "Final match winner, or empty string while in progress."
         },
+        "drawOfferBy": {
+          "type": "string",
+          "enum": ["", "w", "b"],
+          "description": "Color of the player with an active pending draw offer, or empty string."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -206,30 +211,54 @@
     },
     "LiveRematch": {
       "title": "LiveRematch",
-      "description": "Immutable pointer created atomically with a new LiveMatch room when a finished match starts a rematch.",
+      "description": "Two-player rematch agreement state created by one participant as pending and resolved once by the opposing participant to accepted (atomically creating nextRoomCode) or declined.",
       "type": "object",
       "properties": {
-        "nextRoomCode": {
+        "status": {
           "type": "string",
-          "minLength": 6,
-          "maxLength": 6,
-          "pattern": "^[A-Z2-9]{6}$",
-          "description": "Room code of the newly created rematch LiveMatch."
+          "enum": ["pending", "accepted", "declined"],
+          "description": "Rematch handshake state; immutable once accepted or declined."
         },
         "requestedByUid": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Auth UID of the participant who created the rematch."
+          "description": "Immutable Firebase Auth UID of the participant who requested the rematch."
+        },
+        "respondedByUid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$",
+          "description": "Empty while pending; Firebase Auth UID of the opposing participant who accepted or declined."
+        },
+        "nextRoomCode": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 6,
+          "pattern": "^([A-Z2-9]{6})?$",
+          "description": "Empty while pending or declined; room code of the newly created rematch LiveMatch when accepted."
         },
         "createdAt": {
           "type": "string",
           "format": "date-time",
           "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest update."
         }
       },
-      "required": ["nextRoomCode", "requestedByUid", "createdAt"]
+      "required": [
+        "status",
+        "requestedByUid",
+        "respondedByUid",
+        "nextRoomCode",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -237,7 +266,7 @@
       "schema": {
         "$ref": "#/entities/LiveMatch"
       },
-      "description": "Live two-player Chaos Chess rooms addressed by a 6-character code."
+      "description": "Live two-player Chessaos rooms addressed by a 6-character code."
     },
     "/liveMatches/{roomCode}/moves/{moveId}": {
       "schema": {

@@ -7,7 +7,7 @@ interface BotEmblemProps {
 }
 
 /**
- * Minimalist geometric vector emblems for all 6 Omen opponents,
+ * Minimalist geometric vector emblems for all 6 Chessaos opponents,
  * culminating in the floating white-gloved Game Master hand.
  */
 export const BotEmblem: React.FC<BotEmblemProps> = ({ botId, className = 'w-10 h-10' }) => {

@@ -29,10 +29,10 @@ export default defineConfig(({mode}) => {
         includeAssets: ['apple-touch-icon.png', 'icon.svg'],
         manifest: {
           id: './',
-          name: 'Chaos Chess',
-          short_name: 'Chaos Chess',
+          name: 'Chessaos',
+          short_name: 'Chessaos',
           description:
-            'Tactical chess PWA with ELO-calibrated bots, serverless two-player duels, and 12 mystery Tile Effects.',
+            'Tactical chess PWA with ELO-calibrated bots, live two-player rooms, and 12 mystery Tile Effects.',
           theme_color: '#0E1116',
           background_color: '#0E1116',
           display: 'standalone',

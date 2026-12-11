@@ -1,4 +1,4 @@
-name: Deploy Omen to GitHub Pages
+name: Deploy Chessaos to GitHub Pages
 
 on:
   push:

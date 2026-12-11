@@ -15,6 +15,7 @@ import {
   EyeOff,
   Flag,
   Flame,
+  Handshake,
   Heart,
   Lock,
   Moon,
@@ -56,6 +57,7 @@ import {
   getBossDef,
   isBossId,
 } from './engine/bosses';
+import { resolveQueuedPremove, type QueuedPremove } from './engine/premove';
 import {
   TIME_CONTROLS,
   type BoardThemeId,
@@ -116,19 +118,25 @@ import {
   signOutUser,
 } from './firebase';
 import {
+  acceptLiveDraw,
+  acceptLiveRematch,
   cancelWaitingRoom,
+  clearLiveDrawOffer,
   commitLiveMove,
-  createLiveRematch,
   createLiveRoom,
+  declineLiveRematch,
   extractRoomCodeFromHash,
   flagLiveMatchTimeout,
   joinLiveRoom,
   loadLastRoomCode,
+  offerLiveDraw,
+  requestLiveRematch,
   resignLiveMatch,
   saveLastRoomCode,
   subscribeToLiveMatch,
   type LiveMatchDoc,
   type LiveMoveDoc,
+  type LiveRematchDoc,
   type LiveRoomStatus,
 } from './utils/firebaseLiveMatch';
 import { BotEmblem } from './components/BotEmblem';
@@ -292,8 +300,23 @@ export default function App() {
   const [orientation, setOrientation] = useState<Color>(() => restoredMatch?.orientation ?? 'w');
   const [resignedBy, setResignedBy] = useState<Color | null>(null);
   const [timedOutBy, setTimedOutBy] = useState<Color | null>(null);
+  const [drawAgreed, setDrawAgreed] = useState<boolean>(false);
+  const [showResignConfirm, setShowResignConfirm] = useState<boolean>(false);
+  const [localDrawOfferBy, setLocalDrawOfferBy] = useState<Color | null>(null);
+  const [drawBusy, setDrawBusy] = useState<boolean>(false);
+  const [queuedPremove, setQueuedPremove] = useState<QueuedPremove | null>(null);
   const [showGameOverModal, setShowGameOverModal] = useState<boolean>(false);
   const [botThinking, setBotThinking] = useState<boolean>(false);
+  const gameOverModalTimerRef = useRef<number | null>(null);
+
+  const clearGameOverModalTimer = useCallback(() => {
+    if (gameOverModalTimerRef.current !== null) {
+      window.clearTimeout(gameOverModalTimerRef.current);
+      gameOverModalTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearGameOverModalTimer, [clearGameOverModalTimer]);
 
   // Optional chess clocks (null when Untimed)
   const [clocks, setClocks] = useState<{ w: number; b: number } | null>(
@@ -332,6 +355,8 @@ export default function App() {
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [liveRoomCode, setLiveRoomCode] = useState<string | null>(null);
   const [liveMatchDoc, setLiveMatchDoc] = useState<LiveMatchDoc | null>(null);
+  const [liveRematchDoc, setLiveRematchDoc] = useState<LiveRematchDoc | null>(null);
+  const [rematchBusy, setRematchBusy] = useState<boolean>(false);
   const [liveRoomStatus, setLiveRoomStatus] = useState<'idle' | LiveRoomStatus>('idle');
   const [liveMyColor, setLiveMyColor] = useState<Color>('w');
   const [liveOpponentName, setLiveOpponentName] = useState<string>('Opponent');
@@ -530,6 +555,8 @@ export default function App() {
     } else if (resignedBy) {
       winnerColor = resignedBy === 'w' ? 'b' : 'w';
       resultLabel = `${winnerColor === 'w' ? 'White' : 'Black'} wins by resignation`;
+    } else if (drawAgreed) {
+      resultLabel = 'Draw by agreement';
     } else if (isLiveCheckmate) {
       winnerColor = currentTurn === 'w' ? 'b' : 'w';
       resultLabel = `Checkmate — ${winnerColor === 'w' ? 'White' : 'Black'} wins`;
@@ -636,6 +663,7 @@ export default function App() {
   }, [
     config,
     currentTurn,
+    drawAgreed,
     gameState,
     isArchivedReview,
     liveChess,
@@ -649,14 +677,25 @@ export default function App() {
     timeline,
   ]);
 
-  // Keyboard arrow navigation (Left/Right/Up/Down/Home/End)
+  // Keyboard arrow navigation (Left/Right/Up/Down/Home/End) + Escape to cancel confirm/pre-move
   useEffect(() => {
     if (activeTab !== 'play') return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 
-      if (e.key === 'ArrowLeft') {
+      if (e.key === 'Escape') {
+        if (showResignConfirm) {
+          e.preventDefault();
+          setShowResignConfirm(false);
+          return;
+        }
+        if (queuedPremove) {
+          e.preventDefault();
+          setQueuedPremove(null);
+          return;
+        }
+      } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
         setViewPly((p) => Math.max(0, p - 1));
       } else if (e.key === 'ArrowRight') {
@@ -672,7 +711,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab, livePly]);
+  }, [activeTab, livePly, queuedPremove, showResignConfirm]);
 
   // Clear transient status hint (pause timer while splash/intro or mid-match glove drop is active)
   useEffect(() => {
@@ -842,6 +881,7 @@ export default function App() {
   const startMatch = useCallback(
     (nextCfg: MatchConfig) => {
       clearDealTimers();
+      clearGameOverModalTimer();
       matchRecordedRef.current = false;
       setIsArchivedReview(false);
       if (nextCfg.mode === 'bot') {
@@ -873,6 +913,13 @@ export default function App() {
       setActiveKills([]);
       setResignedBy(null);
       setTimedOutBy(null);
+      setDrawAgreed(false);
+      setShowResignConfirm(false);
+      setLocalDrawOfferBy(null);
+      setDrawBusy(false);
+      setQueuedPremove(null);
+      setLiveRematchDoc(null);
+      setRematchBusy(false);
       setLastMatchStreakNotice(null);
       setShowGameOverModal(false);
       setBotThinking(false);
@@ -899,7 +946,7 @@ export default function App() {
         });
       }
     },
-    [clearDealTimers, runDealingChoreography]
+    [clearDealTimers, clearGameOverModalTimer, runDealingChoreography]
   );
 
   const handleUpdateSetup = useCallback(
@@ -1131,23 +1178,39 @@ export default function App() {
       else if (res.next.sound === 'capture') soundEngine.playCapture();
       else soundEngine.playMove();
 
+      // Any move played clears a pending local draw offer
+      setLocalDrawOfferBy(null);
+
+      const nextChess = new Chess(res.next.fen);
+      const nextTurn = nextChess.turn();
+      const isCheckmate =
+        res.next.isGameOver &&
+        isChaosCheckmate(nextChess, {
+          stasisLock: res.next.stasisLock,
+          lineBarrier: res.next.lineBarrier,
+          shadowCloak: res.next.shadowCloak,
+          chosenOne: res.next.chosenOne,
+          wards: res.next.wards,
+        });
+
       if (res.next.isGameOver) {
         setGameState('GAME_OVER');
-        setShowGameOverModal(true);
+        setQueuedPremove(null);
+        setShowResignConfirm(false);
+        clearGameOverModalTimer();
+        if (isCheckmate) {
+          // Hold the board briefly so both players see the mating move and checkmated King before Game Over opens
+          setStatusHint('Checkmate!');
+          gameOverModalTimerRef.current = window.setTimeout(() => {
+            gameOverModalTimerRef.current = null;
+            setShowGameOverModal(true);
+          }, 1800);
+        } else {
+          setShowGameOverModal(true);
+        }
       }
 
       if (config.mode === 'p2p' && !isRemote && liveRoomCode && authUser) {
-        const nextChess = new Chess(res.next.fen);
-        const nextTurn = nextChess.turn();
-        const isCheckmate =
-          res.next.isGameOver &&
-          isChaosCheckmate(nextChess, {
-            stasisLock: res.next.stasisLock,
-            lineBarrier: res.next.lineBarrier,
-            shadowCloak: res.next.shadowCloak,
-            chosenOne: res.next.chosenOne,
-            wards: res.next.wards,
-          });
         const winner: '' | Color | 'draw' = res.next.isGameOver
           ? isCheckmate
             ? nextTurn === 'w'
@@ -1189,7 +1252,6 @@ export default function App() {
         });
         window.history.replaceState(null, '', nextUrl);
         if (!res.next.isGameOver) {
-          const nextTurn = new Chess(res.next.fen).turn();
           if (nextTurn !== linkMyColor) {
             setStatusHint('Move ready — tap Send to share your turn with your opponent.');
           } else {
@@ -1203,6 +1265,7 @@ export default function App() {
     [
       applyMoveToState,
       authUser,
+      clearGameOverModalTimer,
       config,
       gameState,
       linkMyColor,
@@ -1238,6 +1301,7 @@ export default function App() {
       setLiveRoomCode(roomCode);
       setLastRoomCode(roomCode);
       setLiveMatchDoc(match);
+      setLiveRematchDoc(null);
       setLiveRoomStatus(match.status);
       setLiveOpponentName(
         match.hostUid === authUser.uid
@@ -1334,6 +1398,15 @@ export default function App() {
         if (match.status === 'finished' && latest.gameState === 'PLAYING') {
           if (match.resignedBy) {
             setResignedBy(match.resignedBy);
+            setShowResignConfirm(false);
+            setQueuedPremove(null);
+            setGameState('GAME_OVER');
+            setShowGameOverModal(true);
+            soundEngine.playGameOver();
+          } else if (match.winner === 'draw' && match.ply === latest.timeline.length - 1) {
+            setDrawAgreed(true);
+            setShowResignConfirm(false);
+            setQueuedPremove(null);
             setGameState('GAME_OVER');
             setShowGameOverModal(true);
             soundEngine.playGameOver();
@@ -1342,6 +1415,8 @@ export default function App() {
             match.ply === latest.timeline.length - 1
           ) {
             setTimedOutBy(match.winner === 'w' ? 'b' : 'w');
+            setShowResignConfirm(false);
+            setQueuedPremove(null);
             setGameState('GAME_OVER');
             setShowGameOverModal(true);
             soundEngine.playTimeout();
@@ -1386,19 +1461,26 @@ export default function App() {
         }
       },
       onRematch: (rematch) => {
+        setLiveRematchDoc(rematch);
         if (
-          rematch.requestedByUid !== authUid &&
+          rematch.status === 'accepted' &&
+          rematch.nextRoomCode &&
+          rematch.requestedByUid === authUid &&
           joinedRematchRef.current !== rematch.nextRoomCode
         ) {
           joinedRematchRef.current = rematch.nextRoomCode;
           void liveSyncRef.current
             .handleJoinLiveRoomByCode(rematch.nextRoomCode)
             .then(() => {
-              setStatusHint(`Opponent started a rematch (Room ${rematch.nextRoomCode}).`);
+              setStatusHint(`Rematch accepted! Joined room ${rematch.nextRoomCode}.`);
             })
             .catch(() => {
-              setStatusHint(`Opponent started rematch room ${rematch.nextRoomCode}.`);
+              setStatusHint(`Rematch room ${rematch.nextRoomCode} is ready.`);
             });
+        } else if (rematch.status === 'pending' && rematch.requestedByUid !== authUid) {
+          setStatusHint('Opponent wants a rematch — accept or decline.');
+        } else if (rematch.status === 'declined' && rematch.requestedByUid === authUid) {
+          setStatusHint('Opponent declined the rematch.');
         }
       },
       onError: (err) => {
@@ -1550,8 +1632,84 @@ export default function App() {
     liveRoomStatus,
   ]);
 
-  const handleResign = () => {
+  const premoveColor: Color | null = useMemo(() => {
+    if (config.mode === 'bot') return config.playerColor;
+    if (config.mode === 'p2p') return liveMyColor;
+    return null;
+  }, [config.mode, config.playerColor, liveMyColor]);
+
+  const canPremove = useMemo(() => {
+    if (gameState !== 'PLAYING' || isReviewingHistory || dealingState.active || !premoveColor) {
+      return false;
+    }
+    if (currentTurn === premoveColor) return false;
+    if (config.mode === 'p2p') return liveRoomStatus === 'active';
+    return config.mode === 'bot';
+  }, [
+    config.mode,
+    currentTurn,
+    dealingState.active,
+    gameState,
+    isReviewingHistory,
+    liveRoomStatus,
+    premoveColor,
+  ]);
+
+  // Cancel queued pre-move immediately if game ends or the premoved piece is no longer ours
+  useEffect(() => {
+    if (!queuedPremove) return;
+    if (gameState !== 'PLAYING' || !premoveColor) {
+      setQueuedPremove(null);
+      return;
+    }
+    const piece = liveChess.get(queuedPremove.from);
+    if (!piece || piece.color !== premoveColor) {
+      setQueuedPremove(null);
+    }
+  }, [gameState, liveChess, premoveColor, queuedPremove]);
+
+  // Auto-execute queued pre-move as soon as it becomes our turn and the move is legal
+  useEffect(() => {
+    if (!canInteract || !queuedPremove || !premoveColor || currentTurn !== premoveColor) {
+      return;
+    }
+    const pending = queuedPremove;
+    const timer = window.setTimeout(() => {
+      setQueuedPremove(null);
+      const resolved = resolveQueuedPremove(liveChess, pending, {
+        stasisLock: liveSnap.stasisLock,
+        lineBarrier: liveSnap.lineBarrier,
+        shadowCloak: liveSnap.shadowCloak,
+        chosenOne: liveSnap.chosenOne,
+        wards: liveSnap.wards,
+      });
+      if (resolved.legal) {
+        commitMove(resolved.from, resolved.to, resolved.promotion);
+      } else {
+        setStatusHint('Pre-move cancelled — move is no longer legal.');
+      }
+    }, 45);
+    return () => window.clearTimeout(timer);
+  }, [
+    canInteract,
+    commitMove,
+    currentTurn,
+    liveChess,
+    liveSnap.chosenOne,
+    liveSnap.lineBarrier,
+    liveSnap.shadowCloak,
+    liveSnap.stasisLock,
+    liveSnap.wards,
+    premoveColor,
+    queuedPremove,
+  ]);
+
+  const confirmResign = () => {
     if (gameState !== 'PLAYING') return;
+    setShowResignConfirm(false);
+    setQueuedPremove(null);
+    setLocalDrawOfferBy(null);
+    clearGameOverModalTimer();
     const resigningColor =
       config.mode === 'bot'
         ? config.playerColor
@@ -1571,31 +1729,151 @@ export default function App() {
     }
   };
 
-  const handlePlayAgain = () => {
-    const newSeed = generateSeed();
-    if (config.mode === 'p2p' && liveRoomCode && liveMatchDoc && authUser) {
-      void createLiveRematch({
-        prevRoomCode: liveRoomCode,
-        prevMatch: liveMatchDoc,
-        user: authUser,
-        newSeed,
-      })
-        .then(({ nextRoomCode, nextMatch }) => {
-          initializedLiveKeyRef.current = null;
-          joinedRematchRef.current = nextRoomCode;
-          setLiveRoomCode(nextRoomCode);
-          setLastRoomCode(nextRoomCode);
-          setLiveMatchDoc(nextMatch);
-          setLiveRoomStatus('waiting');
-          setLiveMyColor(nextMatch.hostColor);
-          setShowGameOverModal(false);
-          setStatusHint(`Rematch room ${nextRoomCode} created — waiting for opponent...`);
+  const handleOfferDraw = () => {
+    if (gameState !== 'PLAYING' || drawBusy) return;
+    if (config.mode === 'p2p' && liveRoomCode && liveRoomStatus === 'active') {
+      setDrawBusy(true);
+      void offerLiveDraw(liveRoomCode, liveMyColor)
+        .then(() => {
+          setStatusHint('Draw offer sent to opponent.');
         })
         .catch((err) => {
           setStatusHint(
-            err instanceof Error ? err.message : 'Could not create rematch room.'
+            err instanceof Error ? err.message : 'Could not send draw offer.'
           );
-        });
+        })
+        .finally(() => setDrawBusy(false));
+      return;
+    }
+    if (config.mode === 'local') {
+      setLocalDrawOfferBy(currentTurn);
+    }
+  };
+
+  const handleDeclineDraw = () => {
+    if (drawBusy) return;
+    if (config.mode === 'p2p' && liveRoomCode) {
+      setDrawBusy(true);
+      void clearLiveDrawOffer(liveRoomCode)
+        .then(() => {
+          setStatusHint('Draw offer declined.');
+        })
+        .catch(() => {
+          setStatusHint('Could not update draw offer.');
+        })
+        .finally(() => setDrawBusy(false));
+      return;
+    }
+    setLocalDrawOfferBy(null);
+  };
+
+  const handleAcceptDraw = () => {
+    if (gameState !== 'PLAYING' || drawBusy) return;
+    setQueuedPremove(null);
+    setShowResignConfirm(false);
+    clearGameOverModalTimer();
+    if (config.mode === 'p2p' && liveRoomCode) {
+      setDrawBusy(true);
+      void acceptLiveDraw(liveRoomCode)
+        .then(() => {
+          setDrawAgreed(true);
+          setGameState('GAME_OVER');
+          setShowGameOverModal(true);
+          soundEngine.playGameOver();
+        })
+        .catch((err) => {
+          setStatusHint(
+            err instanceof Error ? err.message : 'Could not accept draw offer.'
+          );
+        })
+        .finally(() => setDrawBusy(false));
+      return;
+    }
+    if (config.mode === 'local') {
+      setLocalDrawOfferBy(null);
+      setDrawAgreed(true);
+      setGameState('GAME_OVER');
+      setShowGameOverModal(true);
+      soundEngine.playGameOver();
+    }
+  };
+
+  const handleAcceptLiveRematch = useCallback(async () => {
+    if (!liveRoomCode || !liveMatchDoc || !authUser) return;
+    setRematchBusy(true);
+    try {
+      const { nextRoomCode, nextMatch } = await acceptLiveRematch({
+        prevRoomCode: liveRoomCode,
+        prevMatch: liveMatchDoc,
+        user: authUser,
+        newSeed: generateSeed(),
+      });
+      initializedLiveKeyRef.current = null;
+      joinedRematchRef.current = nextRoomCode;
+      setLiveRoomCode(nextRoomCode);
+      setLastRoomCode(nextRoomCode);
+      setLiveMatchDoc(nextMatch);
+      setLiveRematchDoc(null);
+      setLiveRoomStatus('waiting');
+      setLiveMyColor(nextMatch.hostColor);
+      setShowGameOverModal(false);
+      setStatusHint(`Rematch accepted! Starting room ${nextRoomCode}...`);
+    } catch (err) {
+      setStatusHint(
+        err instanceof Error ? err.message : 'Could not start rematch room.'
+      );
+    } finally {
+      setRematchBusy(false);
+    }
+  }, [authUser, liveMatchDoc, liveRoomCode]);
+
+  const handleDeclineLiveRematch = useCallback(async () => {
+    if (!liveRoomCode || !authUser) return;
+    setRematchBusy(true);
+    try {
+      await declineLiveRematch({ prevRoomCode: liveRoomCode, user: authUser });
+      setStatusHint('You declined the rematch.');
+    } catch (err) {
+      setStatusHint(
+        err instanceof Error ? err.message : 'Could not decline rematch.'
+      );
+    } finally {
+      setRematchBusy(false);
+    }
+  }, [authUser, liveRoomCode]);
+
+  const handlePlayAgain = () => {
+    const newSeed = generateSeed();
+    if (config.mode === 'p2p' && liveRoomCode && liveMatchDoc && authUser) {
+      if (rematchBusy) return;
+      // If opponent already requested a rematch, clicking Rematch immediately accepts!
+      if (
+        liveRematchDoc?.status === 'pending' &&
+        liveRematchDoc.requestedByUid !== authUser.uid
+      ) {
+        void handleAcceptLiveRematch();
+        return;
+      }
+      if (
+        liveRematchDoc?.status === 'pending' &&
+        liveRematchDoc.requestedByUid === authUser.uid
+      ) {
+        return;
+      }
+      setRematchBusy(true);
+      void requestLiveRematch({ prevRoomCode: liveRoomCode, user: authUser })
+        .then(({ existingOfferByOpponent }) => {
+          if (existingOfferByOpponent) {
+            return handleAcceptLiveRematch();
+          }
+          setStatusHint('Rematch requested — waiting for opponent to accept.');
+        })
+        .catch((err) => {
+          setStatusHint(
+            err instanceof Error ? err.message : 'Could not request rematch.'
+          );
+        })
+        .finally(() => setRematchBusy(false));
       return;
     }
     startMatch({
@@ -1647,6 +1925,7 @@ export default function App() {
   const handleLoadHistoryGame = useCallback(
     (record: SavedGameRecord) => {
       clearDealTimers();
+      clearGameOverModalTimer();
       matchRecordedRef.current = true;
       setIsArchivedReview(true);
       setConfig(record.config);
@@ -1660,6 +1939,11 @@ export default function App() {
       setActiveKills([]);
       setResignedBy(null);
       setTimedOutBy(null);
+      setDrawAgreed(false);
+      setShowResignConfirm(false);
+      setLocalDrawOfferBy(null);
+      setQueuedPremove(null);
+      setLiveRematchDoc(null);
       setShowGameOverModal(false);
       setBotThinking(false);
       setClocks(null);
@@ -1679,7 +1963,7 @@ export default function App() {
       );
       setActiveTab('play');
     },
-    [clearDealTimers]
+    [clearDealTimers, clearGameOverModalTimer]
   );
 
   const handleDeleteHistoryGame = useCallback((id: string) => {
@@ -1720,7 +2004,7 @@ export default function App() {
     if (navigator.share) {
       try {
         await navigator.share({
-          title: 'Chaos Chess — Your Turn',
+          title: 'Chessaos — Your Turn',
           text: `Move ${liveSnap.moves.length} played (${liveSnap.moves[liveSnap.moves.length - 1]?.san ?? 'Start'}). Tap to reply:`,
           url,
         });
@@ -1769,6 +2053,12 @@ export default function App() {
         detail: `${resignedBy === 'w' ? 'White' : 'Black'} resigned after ${liveSnap.moves.length} moves.`,
       };
     }
+    if (drawAgreed) {
+      return {
+        title: 'Draw by agreement',
+        detail: `Both players agreed to a draw after ${liveSnap.moves.length} moves.`,
+      };
+    }
     const isLiveCheckmate = isChaosCheckmate(liveChess, {
       stasisLock: liveSnap.stasisLock,
       lineBarrier: liveSnap.lineBarrier,
@@ -1796,7 +2086,7 @@ export default function App() {
       return { title: 'Match drawn', detail: 'Ended under standard 50-move draw rules.' };
     }
     return { title: 'Match complete', detail: '' };
-  }, [currentTurn, liveChess, liveSnap, resignedBy, timedOutBy]);
+  }, [currentTurn, drawAgreed, liveChess, liveSnap, resignedBy, timedOutBy]);
 
   const viewedMoveLabel = useMemo(() => {
     if (clampedViewPly === 0) return 'Starting position';
@@ -2507,8 +2797,168 @@ export default function App() {
     );
   };
 
+  const isViewedCheckmate = useMemo(
+    () =>
+      isChaosCheckmate(viewedChess, {
+        stasisLock: viewedSnap.stasisLock,
+        lineBarrier: viewedSnap.lineBarrier,
+        shadowCloak: viewedSnap.shadowCloak,
+        chosenOne: viewedSnap.chosenOne,
+        wards: viewedSnap.wards,
+      }),
+    [viewedChess, viewedSnap]
+  );
+
+  const activeDrawOfferBy: Color | null =
+    gameState !== 'PLAYING'
+      ? null
+      : config.mode === 'p2p'
+        ? liveMatchDoc?.drawOfferBy === 'w' || liveMatchDoc?.drawOfferBy === 'b'
+          ? liveMatchDoc.drawOfferBy
+          : null
+        : config.mode === 'local'
+          ? localDrawOfferBy
+          : null;
+
+  const isMyDrawOffer =
+    activeDrawOfferBy !== null &&
+    ((config.mode === 'p2p' && activeDrawOfferBy === liveMyColor) ||
+      (config.mode === 'local' && activeDrawOfferBy === currentTurn));
+  const isIncomingDrawOffer = activeDrawOfferBy !== null && !isMyDrawOffer;
+  const canOfferDraw =
+    gameState === 'PLAYING' &&
+    ((config.mode === 'p2p' && liveRoomStatus === 'active') || config.mode === 'local');
+
+  const isLiveRematch =
+    config.mode === 'p2p' && Boolean(liveRoomCode && liveMatchDoc && authUser);
+  const rematchPendingByMe =
+    isLiveRematch &&
+    liveRematchDoc?.status === 'pending' &&
+    liveRematchDoc.requestedByUid === authUid;
+  const rematchIncoming =
+    isLiveRematch &&
+    liveRematchDoc?.status === 'pending' &&
+    liveRematchDoc.requestedByUid !== authUid;
+  const rematchDeclined = isLiveRematch && liveRematchDoc?.status === 'declined';
+  const rematchDeclinedByMe =
+    rematchDeclined && liveRematchDoc?.respondedByUid === authUid;
+
+  const renderInteractiveActionBanners = () => {
+    const hasBanner =
+      isIncomingDrawOffer ||
+      isMyDrawOffer ||
+      Boolean(queuedPremove && canPremove) ||
+      (gameState === 'GAME_OVER' && rematchIncoming && !showGameOverModal);
+    if (!hasBanner) return null;
+
+    return (
+      <div className="space-y-1.5">
+        {isIncomingDrawOffer && (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/45 bg-amber-500/12 px-2.5 py-1.5 text-xs">
+            <span className="font-medium text-slate-900 dark:text-amber-100 truncate">
+              {config.mode === 'local'
+                ? `${activeDrawOfferBy === 'w' ? 'White' : 'Black'} offers a draw`
+                : 'Opponent offers a draw'}
+            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                disabled={drawBusy}
+                onClick={handleAcceptDraw}
+                className="px-2 py-0.5 rounded bg-[#0F766E] text-[11px] font-semibold text-white hover:bg-[#0D655E] disabled:opacity-50 cursor-pointer"
+              >
+                Accept
+              </button>
+              <button
+                type="button"
+                disabled={drawBusy}
+                onClick={handleDeclineDraw}
+                className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+              >
+                Decline
+              </button>
+            </div>
+          </div>
+        )}
+
+        {isMyDrawOffer && (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 px-2.5 py-1.5 text-xs">
+            <span className="text-slate-600 dark:text-slate-300 truncate">
+              {config.mode === 'local'
+                ? `Draw offered by ${activeDrawOfferBy === 'w' ? 'White' : 'Black'}`
+                : 'Draw offer sent — waiting…'}
+            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              {config.mode === 'local' && (
+                <button
+                  type="button"
+                  onClick={handleAcceptDraw}
+                  className="px-2 py-0.5 rounded bg-[#0F766E] text-[11px] font-semibold text-white hover:bg-[#0D655E] cursor-pointer"
+                >
+                  Accept
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={drawBusy}
+                onClick={handleDeclineDraw}
+                className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+              >
+                {config.mode === 'local' ? 'Decline' : 'Cancel'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {queuedPremove && canPremove && (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-xs">
+            <span className="font-mono text-[11px] font-medium text-rose-700 dark:text-rose-200 truncate">
+              Pre-move: {queuedPremove.from} → {queuedPremove.to}
+              {queuedPremove.promotion ? `=${queuedPremove.promotion.toUpperCase()}` : ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => setQueuedPremove(null)}
+              className="px-2 py-0.5 rounded border border-rose-400/50 text-[11px] font-medium text-rose-700 dark:text-rose-200 hover:bg-rose-500/15 cursor-pointer shrink-0"
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+
+        {gameState === 'GAME_OVER' && rematchIncoming && !showGameOverModal && (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-teal-500/45 bg-teal-500/12 px-2.5 py-1.5 text-xs">
+            <span className="font-medium text-slate-900 dark:text-teal-100 truncate">
+              Opponent wants a rematch
+            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                disabled={rematchBusy}
+                onClick={() => void handleAcceptLiveRematch()}
+                className="px-2 py-0.5 rounded bg-[#0F766E] text-[11px] font-semibold text-white hover:bg-[#0D655E] disabled:opacity-50 cursor-pointer"
+              >
+                Accept
+              </button>
+              <button
+                type="button"
+                disabled={rematchBusy}
+                onClick={() => void handleDeclineLiveRematch()}
+                className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+              >
+                Decline
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const renderPlaybackAndControls = () => (
     <>
+      {renderInteractiveActionBanners()}
+
       {/* Row A: Move Playback + Current Move */}
       <div className="flex items-center justify-between gap-2 min-w-0">
         <div className="flex items-center gap-1 shrink-0">
@@ -2578,13 +3028,22 @@ export default function App() {
 
           {gameState === 'GAME_OVER' ? (
             <>
-              <button
-                type="button"
-                onClick={handlePlayAgain}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#0F766E] text-xs font-medium text-white hover:bg-[#0D655E] cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <span>Rematch</span>
-              </button>
+              {!rematchDeclined && (
+                <button
+                  type="button"
+                  disabled={rematchPendingByMe || rematchBusy}
+                  onClick={handlePlayAgain}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#0F766E] text-xs font-medium text-white hover:bg-[#0D655E] disabled:opacity-55 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <span>
+                    {rematchPendingByMe
+                      ? 'Waiting…'
+                      : rematchIncoming
+                        ? 'Accept Rematch'
+                        : 'Rematch'}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleCleanBoard}
@@ -2595,15 +3054,29 @@ export default function App() {
               </button>
             </>
           ) : (
-            <button
-              type="button"
-              onClick={handleResign}
-              title="Resign match"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:text-red-600 dark:hover:text-red-400 hover:border-red-300 dark:hover:border-red-800 cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Flag className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden @[295px]:inline">Resign</span>
-            </button>
+            <>
+              {canOfferDraw && (
+                <button
+                  type="button"
+                  disabled={drawBusy || Boolean(activeDrawOfferBy)}
+                  onClick={handleOfferDraw}
+                  title={activeDrawOfferBy ? 'Draw offer already pending' : 'Offer a draw'}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:text-[#0F766E] dark:hover:text-teal-300 hover:border-teal-400 dark:hover:border-teal-700 disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Handshake className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden @[315px]:inline">Draw</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowResignConfirm(true)}
+                title="Resign match"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:text-red-600 dark:hover:text-red-400 hover:border-red-300 dark:hover:border-red-800 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Flag className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden @[295px]:inline">Resign</span>
+              </button>
+            </>
           )}
 
           {config.mode === 'link' && (
@@ -2703,7 +3176,7 @@ export default function App() {
             onClick={() => setActiveTab('play')}
             className="font-display text-lg sm:text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Chaos Chess
+            Chessaos
           </button>
 
           <nav
@@ -2855,6 +3328,7 @@ export default function App() {
               setLiveRoomCode(roomCode);
               setLastRoomCode(roomCode);
               setLiveMatchDoc(match);
+              setLiveRematchDoc(null);
               setLiveRoomStatus('waiting');
               return roomCode;
             }}
@@ -2864,6 +3338,7 @@ export default function App() {
               const codeToCancel = liveRoomCode;
               setLiveRoomCode(null);
               setLiveMatchDoc(null);
+              setLiveRematchDoc(null);
               setLiveRoomStatus('idle');
               setLastRoomCode(null);
               await cancelWaitingRoom(codeToCancel);
@@ -2955,6 +3430,12 @@ export default function App() {
                     }
                     onAttemptMove={(from, to, promo) => commitMove(from, to, promo)}
                     onStatusHint={setStatusHint}
+                    canPremove={canPremove}
+                    premoveColor={premoveColor}
+                    queuedPremove={isReviewingHistory ? null : queuedPremove}
+                    onSetPremove={setQueuedPremove}
+                    onClearPremove={() => setQueuedPremove(null)}
+                    isCheckmate={isViewedCheckmate}
                   />
                 </div>
 
@@ -3309,13 +3790,64 @@ export default function App() {
               ) : null
             )}
             <div className="mt-6 space-y-2.5">
-              <button
-                type="button"
-                onClick={handlePlayAgain}
-                className="w-full rounded-lg bg-[#0F766E] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#0D655E] transition-colors cursor-pointer whitespace-nowrap"
-              >
-                Play Again
-              </button>
+              {isLiveRematch ? (
+                rematchIncoming ? (
+                  <div className="rounded-lg border border-teal-500/40 bg-teal-500/10 p-3 space-y-2.5">
+                    <p className="text-sm font-semibold text-teal-900 dark:text-teal-100">
+                      Opponent wants a rematch
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={rematchBusy}
+                        onClick={() => void handleAcceptLiveRematch()}
+                        className="flex-1 rounded-lg bg-[#0F766E] px-3 py-2 text-sm font-medium text-white hover:bg-[#0D655E] disabled:opacity-55 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        Accept
+                      </button>
+                      <button
+                        type="button"
+                        disabled={rematchBusy}
+                        onClick={() => void handleDeclineLiveRematch()}
+                        className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-55 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        Decline
+                      </button>
+                    </div>
+                  </div>
+                ) : rematchPendingByMe ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="w-full rounded-lg bg-[#0F766E]/65 px-4 py-2.5 text-sm font-medium text-white cursor-not-allowed whitespace-nowrap"
+                  >
+                    Rematch Requested — Waiting…
+                  </button>
+                ) : rematchDeclined ? (
+                  <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0E1116]/70 px-3 py-2.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                    {rematchDeclinedByMe
+                      ? 'You declined the rematch.'
+                      : 'Opponent declined the rematch.'}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={rematchBusy}
+                    onClick={handlePlayAgain}
+                    className="w-full rounded-lg bg-[#0F766E] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#0D655E] disabled:opacity-55 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Rematch
+                  </button>
+                )
+              ) : (
+                <button
+                  type="button"
+                  onClick={handlePlayAgain}
+                  className="w-full rounded-lg bg-[#0F766E] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#0D655E] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Play Again
+                </button>
+              )}
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
@@ -3341,6 +3873,47 @@ export default function App() {
                 className="w-full rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
               >
                 Edit Bots &amp; Tiles
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Resign Confirmation Modal */}
+      {showResignConfirm && gameState === 'PLAYING' && activeTab === 'play' && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="resign-confirm-title"
+        >
+          <div className="w-full max-w-xs rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151921] p-5 text-center shadow-2xl animate-subtle-pop">
+            <div className="w-11 h-11 mx-auto rounded-lg border border-red-500/30 bg-red-500/10 flex items-center justify-center">
+              <Flag className="w-5 h-5 text-red-600 dark:text-red-400" />
+            </div>
+            <h2
+              id="resign-confirm-title"
+              className="mt-3 font-display text-xl font-semibold text-slate-900 dark:text-slate-50"
+            >
+              Are you sure?
+            </h2>
+            <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Resigning will end this match immediately and award the win to your opponent.
+            </p>
+            <div className="mt-5 flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowResignConfirm(false)}
+                className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmResign}
+                className="flex-1 rounded-lg bg-red-600 px-3 py-2 text-sm font-medium text-white hover:bg-red-700 transition-colors cursor-pointer"
+              >
+                Resign
               </button>
             </div>
           </div>

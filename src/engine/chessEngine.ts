@@ -90,7 +90,7 @@ export const BOT_PROFILES: BotProfile[] = [
     name: 'Game Master',
     elo: 2100,
     description:
-      'The sovereign white-gloved hand behind Chaos Chess’s mystery tiles. Calculates deeply with zero mercy.',
+      'The sovereign white-gloved hand behind Chessaos’s mystery tiles. Calculates deeply with zero mercy.',
     depth: 6,
     timeBudgetMs: 1550,
     quiescence: true,
@@ -1043,7 +1043,7 @@ function evaluateTempoSurgeFollowup(
 }
 
 /**
- * Unified Chaos Chess tactical & tile intelligence modifier for a candidate root move:
+ * Unified Chessaos tactical & tile intelligence modifier for a candidate root move:
  * - Exact revealed tile evaluation (+ real 2-move Tempo Surge lookahead at 1500+ ELO)
  * - Fair non-cheating Mystery Tile EV + deck card-counting + combo-hunting (Tempo Surge / Chosen One / Ascension)
  * - Dynamic risk appetite (gamble more when behind; protect advantage when ahead)
