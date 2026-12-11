@@ -374,8 +374,7 @@ export const MultiplayerView: React.FC<MultiplayerViewProps> = ({
         {/* Account Gate / Compact Identity Strip */}
         {!isFirebaseConfigured ? (
           <p className="mt-4 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            Add <code className="font-mono">VITE_FIREBASE_API_KEY</code> in{' '}
-            <strong>Settings → Secrets</strong> (and refresh) to activate cloud Live Matches. Offline Bots, Pass &amp; Play, and Link Duel are ready right now.
+            Configure your <code className="font-mono">VITE_FIREBASE_*</code> environment secrets (and rebuild/refresh) to activate cloud Live Matches. Offline Bots, Pass &amp; Play, and Link Duel are ready right now.
           </p>
         ) : !authReady ? (
           <p className="mt-4 text-xs text-slate-500 dark:text-slate-400">

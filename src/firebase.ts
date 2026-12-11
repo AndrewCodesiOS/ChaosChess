@@ -16,24 +16,16 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 
-const projectId = (import.meta.env.VITE_FIREBASE_PROJECT_ID || 'chaos-chess-33fe5').trim();
-const apiKey = 'AIzaSyAxhvyppyuUQQeL_OYcCMCPTinGTw4hKqY';
-const appId = (
-  import.meta.env.VITE_FIREBASE_APP_ID || '1:976374479235:web:39fb74679a5aab0c7ddeb6'
-).trim();
-const messagingSenderId = (
-  import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '976374479235'
-).trim();
-const authDomain = (
-  import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'chaos-chess-33fe5.firebaseapp.com'
-).trim();
-const storageBucket = (
-  import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'chaos-chess-33fe5.firebasestorage.app'
-).trim();
-const measurementId = (import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || 'G-B4KNBHTYNB').trim();
-const firestoreDatabaseId = '(default)';
+const apiKey = (import.meta.env.VITE_FIREBASE_API_KEY || '').trim();
+const authDomain = (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '').trim();
+const projectId = (import.meta.env.VITE_FIREBASE_PROJECT_ID || '').trim();
+const storageBucket = (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '').trim();
+const messagingSenderId = (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '').trim();
+const appId = (import.meta.env.VITE_FIREBASE_APP_ID || '').trim();
+const measurementId = (import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || '').trim();
+const firestoreDatabaseId = (import.meta.env.VITE_FIREBASE_DATABASE_ID || '').trim();
 
-export const isFirebaseConfigured = Boolean(apiKey && appId && projectId);
+export const isFirebaseConfigured = Boolean(apiKey && authDomain && projectId && appId);
 
 const firebaseConfig = {
   apiKey,
@@ -42,7 +34,7 @@ const firebaseConfig = {
   storageBucket,
   messagingSenderId,
   appId,
-  measurementId,
+  ...(measurementId ? { measurementId } : {}),
 };
 
 let app: FirebaseApp | null = null;
@@ -71,7 +63,9 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const FIREBASE_PROJECT_ID = projectId;
-export const FIREBASE_CONSOLE_AUTH_URL = `https://console.firebase.google.com/project/${projectId}/authentication/providers`;
+export const FIREBASE_CONSOLE_AUTH_URL = projectId
+  ? `https://console.firebase.google.com/project/${projectId}/authentication/providers`
+  : '';
 
 export enum OperationType {
   CREATE = 'create',
